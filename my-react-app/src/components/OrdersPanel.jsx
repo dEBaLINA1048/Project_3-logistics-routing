@@ -1,0 +1,207 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { CircleCheck, Clock, LoaderCircle, Map as MapIcon, MapPin, PackagePlus, Phone, Route, Truck, User, Warehouse, X } from "lucide-react";
+import OrderMap from "./OrderMap";
+import TableTools from "./TableTools";
+import { Title } from "./ui";
+import { suggestAddresses } from "../api";
+import { useT } from "../i18n";
+
+// "Priority" is sent to the backend as URGENT (direct from the mother hub, no sub-hub).
+const PRIORITIES = ["NORMAL", "URGENT"];
+const STATUSES = ["ASSIGNED", "IN_TRANSIT", "DELIVERED", "CANCELLED"];
+const TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
+const NEXT = { ASSIGNED: ["IN_TRANSIT", "ord.start"], IN_TRANSIT: ["DELIVERED", "ord.deliver"] };
+const digits = (s) => s.replace(/\D/g, "");
+const matches = (q, ...fields) => !q || fields.some((f) => f && String(f).toLowerCase().includes(q));
+const time = (iso) => new Date(iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+// The customer section: enter name, phone and address, press Generate, and the backend creates the order
+// (its id, the assigned driver and truck, and the road route). Each order then appears as a card below.
+export default function OrdersPanel({ orders, place, setStatus, plan }) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState(null); // the catalogue address picked from the suggestions
+  const [priority, setPriority] = useState("NORMAL");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [suggest, setSuggest] = useState(NO_SUGGEST);
+  const [shown, setShown] = useState(null); // order id drawn on the map
+  const [fresh, setFresh] = useState(null); // order id just created, highlighted
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState("all");
+  const [formKey, setFormKey] = useState(0); // bumped after each order so the address box starts empty
+
+  const phoneOk = digits(phone).length === 10;
+  const ready = name.trim() && phoneOk && address && !busy;
+  const typing = !address && suggest.list.length > 0; // suggestions take over the map while typing (even once the dropdown closes)
+  const mapOrder = typing ? null : orders.find((o) => o.order_id === shown);
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true); setError(null);
+    place({ customer_name: name.trim(), mobile_number: digits(phone), address, priority }).then((o) => {
+      setFresh(o.order_id); setShown(o.order_id);
+      setName(""); setPhone(""); setAddress(null); setPriority("NORMAL"); setFormKey((k) => k + 1); setSuggest(NO_SUGGEST);
+    }, (err) => setError(err.message === "offline" ? t("load.offline") : err.message)).finally(() => setBusy(false));
+  };
+
+  const q = query.trim().toLowerCase();
+  const list = orders.filter((o) => (only === "all" || o.order_status === only)
+    && matches(q, o.order_id, o.customer_name, o.mobile_number, o.customer_address, o.assigned_driver_name, o.assigned_driver_id, o.assigned_truck_registration_number));
+
+  return (<div className="orders-tab">
+    <div className="card">
+      <Title>{t("ord.newTitle")}</Title>
+      <div className="order-new">
+        <form className="order-form" onSubmit={submit} noValidate>
+          <label className="field"><span>{t("ord.name")}</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("auth.namePh")} maxLength={120} autoComplete="off" required />
+          </label>
+          <label className="field"><span>{t("ord.phone")}</span>
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder={t("auth.phonePh")} maxLength={14} autoComplete="off" required aria-invalid={phone && !phoneOk ? true : undefined} />
+            {phone && !phoneOk && <small className="err">{t("ord.badPhone")}</small>}
+          </label>
+          <AddressBox key={formKey} value={address} onPick={(a) => { setAddress(a); setShown(null); }} {...{ suggest, setSuggest }} />
+          <div className="field"><span>{t("ord.priority")}</span>
+            <div className="chips filter" role="radiogroup" aria-label={t("ord.priority")}>
+              {PRIORITIES.map((p) => <button key={p} type="button" role="radio" aria-checked={priority === p} className={priority === p ? "on" : ""} onClick={() => setPriority(p)}>{t(`prio.${p}`)}</button>)}
+            </div>
+            <small>{t(priority === "NORMAL" ? "ord.viaSub" : "ord.direct")}</small>
+          </div>
+          <button className="btn block" disabled={!ready}>
+            {busy ? <><LoaderCircle size={16} className="spin" />{t("ord.generating")}</> : <><PackagePlus size={16} />{t("ord.generate")}</>}
+          </button>
+          {error && <p className="api-note" role="alert">{error}</p>}
+        </form>
+        <OrderMap suggestions={typing ? suggest.list : []} active={suggest.active} picked={address} order={mapOrder}
+          onPick={(a) => { setAddress(a); setShown(null); setSuggest(NO_SUGGEST); }} />
+      </div>
+    </div>
+
+    <div className="card">
+      <Title right={<span className="tag gold">{t("ord.count", { n: orders.length })}</span>}>{t("ord.madeTitle")}</Title>
+      <TableTools {...{ query, setQuery, placeholder: t("search.orders"), value: only, setValue: setOnly }}
+        filters={[["all", t("all"), orders.length], ...STATUSES.map((k) => [k, t(`ost.${k}`), orders.filter((o) => o.order_status === k).length])]} />
+      {list.length ? (
+        <div className="order-cards">{list.map((o) => (
+          <OrderCard key={o.order_id} o={o} fresh={o.order_id === fresh} onMap={o.order_id === shown}
+            show={() => { setShown(o.order_id); setSuggest((x) => ({ ...x, list: [] })); window.scrollTo({ top: 0, behavior: "smooth" }); }} setStatus={setStatus} plan={plan} />
+        ))}</div>
+      ) : <p className="empty">{orders.length ? t("noMatch") : t("ord.noneMade")}</p>}
+    </div>
+  </div>);
+}
+
+// Zomato/Swiggy-style address box: type part of an address ("Par…") and pick a full catalogue address.
+// The suggestion list lives in the parent so the map can show the same addresses.
+const NO_SUGGEST = { list: [], active: -1, open: false, state: "idle" }; // state: idle | loading | done | error
+
+function AddressBox({ value, onPick, suggest, setSuggest }) {
+  const t = useT();
+  const id = useId();
+  const [text, setText] = useState("");
+  const timer = useRef(null);
+  const ctl = useRef(null);
+  const { list, active, open, state } = suggest;
+  useEffect(() => () => { clearTimeout(timer.current); ctl.current?.abort(); }, []);
+
+  // Ask the backend after a short pause in typing; a newer keystroke cancels the older request.
+  const lookup = (raw) => {
+    const q = raw.trim();
+    clearTimeout(timer.current); ctl.current?.abort();
+    if (!q) { setSuggest({ ...NO_SUGGEST, open: true }); return; }
+    setSuggest((x) => ({ ...x, open: true, state: "loading" }));
+    const c = (ctl.current = new AbortController());
+    timer.current = setTimeout(() => suggestAddresses(q, c.signal).then(
+      (r) => setSuggest((x) => ({ ...x, list: r, active: r.length ? 0 : -1, state: "done" })),
+      (e) => e.name !== "AbortError" && setSuggest((x) => ({ ...x, list: [], active: -1, state: "error" })),
+    ), 150);
+  };
+  const pick = (a) => { onPick(a); setText(a.full_address); setSuggest(NO_SUGGEST); };
+  const onKey = (e) => {
+    if (!open || !list.length) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setSuggest((x) => ({ ...x, active: (x.active + 1) % list.length })); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSuggest((x) => ({ ...x, active: (x.active - 1 + list.length) % list.length })); }
+    else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(list[active]); }
+    else if (e.key === "Escape") setSuggest((x) => ({ ...x, open: false }));
+  };
+  const shown = value ? value.full_address : text;
+  const hl = (name) => {
+    const q = text.trim(), i = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    return i < 0 ? t.d(name) : <>{name.slice(0, i)}<mark>{name.slice(i, i + q.length)}</mark>{name.slice(i + q.length)}</>;
+  };
+
+  return (
+    <div className="field addr">
+      <span id={`${id}-l`}>{t("ord.address")}</span>
+      <div className="addr-box">
+        <MapPin size={16} aria-hidden="true" />
+        <input role="combobox" aria-labelledby={`${id}-l`} aria-expanded={open && list.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list"
+          aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
+          value={shown} placeholder={t("ord.addressPh")} autoComplete="off"
+          onChange={(e) => { if (value) onPick(null); setText(e.target.value); lookup(e.target.value); }}
+          onFocus={() => !value && text.trim() && setSuggest((x) => ({ ...x, open: true }))}
+          onBlur={() => setTimeout(() => setSuggest((x) => ({ ...x, open: false })), 150)} onKeyDown={onKey} />
+        {state === "loading" && <LoaderCircle size={15} className="spin" aria-hidden="true" />}
+        {shown && <button type="button" className="icon-btn sm" aria-label={t("clear")} onClick={() => { onPick(null); setText(""); lookup(""); }}><X size={14} /></button>}
+      </div>
+      {open && !value && text.trim() && (
+        <ul className="addr-list" id={`${id}-list`} role="listbox">
+          {list.map((a, i) => (
+            <li key={a.id} id={`${id}-${i}`} role="option" aria-selected={i === active} className={i === active ? "on" : ""}
+              onMouseDown={(e) => { e.preventDefault(); pick(a); }} onMouseEnter={() => setSuggest((x) => ({ ...x, active: i }))}>
+              <span className="addr-no">{i + 1}</span>
+              <span><b>{hl(a.name)}</b><small>{t.d(a.full_address)}</small></span>
+            </li>
+          ))}
+          {state === "done" && !list.length && <li className="addr-none">{t("ord.noSuggest", { q: text.trim() })}</li>}
+          {state === "error" && <li className="addr-none">{t("load.offline")}</li>}
+        </ul>
+      )}
+      {value ? <small className="ok"><CircleCheck size={12} /> {t.d(value.locality)} · {t.d(value.district)} · {value.pincode}</small>
+        : text.trim() && <small>{t("ord.pickHint")}</small>}
+    </div>
+  );
+}
+
+function OrderCard({ o, fresh, onMap, show, setStatus, plan }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Starting an order gives the driver a trip for it; the control room is then taken to that driver's plan.
+  const change = (status) => {
+    setBusy(true); setFailed(false);
+    setStatus(o.order_id, status).then(() => status === "IN_TRANSIT" && plan?.(o.assigned_driver_id), () => setFailed(true)).finally(() => setBusy(false));
+  };
+  const next = NEXT[o.order_status];
+  return (
+    <article className={`order-card ${fresh ? "fresh" : ""} ${onMap ? "on-map" : ""}`}>
+      {fresh && <p className="order-ok"><CircleCheck size={16} />{t("ord.done")}</p>}
+      <div className="order-id"><b>{o.order_id}</b><span className={`tag ${TONE[o.order_status] ?? ""}`}>{t(`ost.${o.order_status}`)}</span></div>
+      <small>{time(o.created_at)} · {t(`prio.${o.priority}`)}</small>
+      <ul className="order-info">
+        <li><User size={13} /><b>{o.customer_name}</b></li>
+        <li><Phone size={13} />{o.mobile_number}</li>
+        <li><MapPin size={13} />{t.d(o.customer_address)}</li>
+      </ul>
+      <div className="order-driver">
+        <span className="avatar">{(o.assigned_driver_name ?? "?").split(" ").map((w) => w[0]).join("").slice(0, 2)}</span>
+        <div><small>{t("ord.driver")}</small><b>{t.d(o.assigned_driver_name) ?? "—"}</b><small>{o.assigned_driver_id}</small></div>
+        <div><small>{t("ord.truck")}</small><b><Truck size={13} /> {o.assigned_truck_registration_number ?? "—"}</b><small>{o.assigned_truck_vehicle_type?.replace(/_/g, " ")}</small></div>
+      </div>
+      <ul className="order-info">
+        <li><Warehouse size={13} />{t.d([o.mother_hub_name, o.subhub_name].filter(Boolean).join(" → "))}</li>
+        <li><Clock size={13} />{t("km", { n: o.route_distance_km.toFixed(1) })} · {t("min", { n: Math.round(o.estimated_travel_time_minutes) })}</li>
+      </ul>
+      <div className="order-actions">
+        <button type="button" className="ghost-btn" onClick={show} aria-pressed={onMap}><MapIcon size={13} />{t(onMap ? "ord.onMap" : "ord.showMap")}</button>
+        {next && <button type="button" className="btn sm" disabled={busy} onClick={() => change(next[0])}>{t(next[1])}</button>}
+        {o.order_status === "IN_TRANSIT" && o.trip_id && plan && <button type="button" className="ghost-btn" onClick={() => plan(o.assigned_driver_id)}><Route size={13} />{t("ord.openPlan")}</button>}
+        {o.order_status !== "DELIVERED" && o.order_status !== "CANCELLED" && <button type="button" className="ghost-btn danger" disabled={busy} onClick={() => change("CANCELLED")}>{t("ord.cancel")}</button>}
+      </div>
+      {failed && <small role="alert" className="err">{t("msg.failed")}</small>}
+    </article>
+  );
+}

@@ -1,4 +1,4 @@
-"""Rename the existing MySQL trucks.capacity_kg column to trucks.Payload."""
+"""Rename the existing PostgreSQL trucks.capacity_kg column to trucks.Payload."""
 
 from sqlalchemy import URL, create_engine, inspect
 from sqlalchemy.engine import Engine
@@ -35,13 +35,12 @@ def rename_truck_payload_column(engine: Engine) -> bool:
 def main() -> None:
     settings = get_settings()
     url = URL.create(
-        "mysql+pymysql",
-        username=settings.mysql_user,
-        password=settings.mysql_password,
-        host=settings.mysql_host,
-        port=settings.mysql_port,
-        database=settings.mysql_database,
-        query={"charset": "utf8mb4"},
+        "postgresql+psycopg2",
+        username=settings.postgres_user,
+        password=settings.postgres_password,
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        database=settings.postgres_database,
     )
     engine = create_engine(
         url,

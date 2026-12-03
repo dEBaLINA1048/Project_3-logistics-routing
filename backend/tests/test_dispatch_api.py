@@ -69,5 +69,7 @@ def test_last_parcel_completes_trip_and_more_are_refused(client: TestClient) -> 
     for _ in range(trip["parcels_total"] - trip["parcels_delivered"]):
         last = client.post("/api/v1/trips/TRP-001/deliver", json={})
     assert last.json()["status"] == "completed"
+    truck = next(t for t in client.get("/api/v1/trucks").json() if t["id"] == "TRK-001")
+    assert truck["status"] == "idle"
     assert client.post("/api/v1/trips/TRP-001/deliver", json={}).status_code == 409
     assert client.post("/api/v1/trips/TRP-999/deliver", json={}).status_code == 404

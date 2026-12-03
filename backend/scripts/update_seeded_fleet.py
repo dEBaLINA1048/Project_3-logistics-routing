@@ -8,7 +8,7 @@ from sqlalchemy import Engine, select, update
 
 from app.core.config import get_settings
 from app.db.models import DriverRecord, TripRecord, TruckRecord
-from app.db.mysql import connect_mysql
+from app.db.postgres import connect_postgres
 
 DATA_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "demo"
 MODEL_BY_COLLECTION = {
@@ -24,6 +24,14 @@ ID_PREFIXES = {
     "driver-demo-005": "DRV-005",
     "driver-demo-006": "DRV-006",
     "driver-demo-007": "DRV-007",
+    "driver-demo-008": "DRV-008",
+    "driver-demo-009": "DRV-009",
+    "driver-demo-010": "DRV-010",
+    "driver-demo-011": "DRV-011",
+    "driver-demo-012": "DRV-012",
+    "driver-demo-013": "DRV-013",
+    "driver-demo-014": "DRV-014",
+    "driver-demo-015": "DRV-015",
     "truck-demo-001": "TRK-001",
     "truck-demo-002": "TRK-002",
     "truck-demo-003": "TRK-003",
@@ -32,6 +40,13 @@ ID_PREFIXES = {
     "truck-demo-006": "TRK-006",
     "truck-demo-007": "TRK-007",
     "truck-demo-008": "TRK-008",
+    "truck-demo-009": "TRK-009",
+    "truck-demo-010": "TRK-010",
+    "truck-demo-011": "TRK-011",
+    "truck-demo-012": "TRK-012",
+    "truck-demo-013": "TRK-013",
+    "truck-demo-014": "TRK-014",
+    "truck-demo-015": "TRK-015",
     "trip-demo-001": "TRP-001",
     "trip-demo-002": "TRP-002",
     "trip-demo-003": "TRP-003",
@@ -112,13 +127,13 @@ def update_seeded_fleet(engine: Engine) -> dict[str, int]:
 
 
 def main() -> None:
-    store, engine = connect_mysql(get_settings())
+    store, engine = connect_postgres(get_settings())
     try:
-        if store.mode != "mysql":
-            raise RuntimeError("The configured data source is not MySQL.")
+        if store.mode != "postgres":
+            raise RuntimeError("The configured data source is not PostgreSQL.")
         counts = update_seeded_fleet(engine)
         total = sum(counts.values())
-        print(f"Updated {total} original sample records in MySQL: {counts}")
+        print(f"Updated {total} original sample records in PostgreSQL: {counts}")
         print("Other records were left unchanged.")
     finally:
         engine.dispose()

@@ -38,45 +38,104 @@ The API documentation is available at `http://127.0.0.1:8000/docs`.
 - `POST /api/v1/trucks`
 - `GET /api/v1/trips`
 - `POST /api/v1/trips`
+- `GET /api/addresses?q=Par` (address suggestions from the catalogue)
+- `GET /api/addresses/{address_id}`
+- `GET /api/orders`
+- `POST /api/orders/generate`
+- `DELETE /api/orders/{order_id}/reservation`
+- `POST /api/orders`
+- `GET /api/orders/{order_id}`
+- `GET /api/orders/{order_id}/route`
+- `PATCH /api/orders/{order_id}/status`
+- `GET /api/hubs`
+- `GET /api/hubs/mother`
+- `GET /api/hubs/sub`
+- `GET /api/v1/facilities`
+- `POST /api/v1/facilities`
+- `GET /api/v1/journeys`
+- `POST /api/v1/journeys`
+- `POST /routes/tier-plan`
 
-Fleet list/dashboard APIs read records from MySQL by default. Route comparison
+Fleet list/dashboard APIs read records from PostgreSQL by default. Route comparison
 and optimization are still synthetic connectivity responses. The initial
 fleet and trip entries are fictional sample records; their contact numbers,
 licences, vehicle registrations, and route estimates are not real and must not
 be used to contact anyone or make operational decisions.
 
-## MySQL
+The `/api/v1/facilities` endpoints manage West Bengal logistics locations across
+five network tiers: fulfilment centres, sort centres, delivery stations,
+neighbourhood partner hubs, and micro-fulfilment centres.
 
-The backend uses the local MySQL service by default. In MySQL Workbench, sign
-in with an administrative account and create a database and a dedicated
-application user (replace the sample password with a strong password of your
-own):
+## Customer orders and the address catalogue
+
+Orders are placed only to addresses in the backend's address catalogue
+(`data/demo/addresses.json`, ~90 Kolkata/Howrah localities and towns near every
+hub; seeded into the `addresses` table by the migration and on startup). The
+frontend asks `GET /api/addresses?q=...` as the customer types ("Par" suggests
+"Park Circus" and "Park Street") and sends the chosen `address_id` with
+`POST /api/orders`. Text that is not exactly a catalogue address is rejected
+with 422, so no order has a vague location and no customer address is sent to
+an outside geocoder. To add delivery addresses, append entries to the JSON file
+with a new unique `id`; they are inserted the next time the API starts.
+
+Creating an order: `POST /api/orders/generate` reserves an order ID, then
+`POST /api/orders` picks the nearest Mother Hub, routes NORMAL orders through
+its best Subhub (URGENT/HIGH/CRITICAL go direct), assigns the best-rated free
+on-duty driver with an idle truck, and saves the road route. A driver/truck is
+busy while one of its orders is ASSIGNED or IN_TRANSIT; marking the order
+DELIVERED or CANCELLED (`PATCH /api/orders/{id}/status`) frees them.
+
+## Running without a PostgreSQL server
+
+Set `DATA_SOURCE=sqlite` in `backend/.env` to keep everything in
+`data/prithibiroute.sqlite`. The file is created, migrated and seeded on first
+start; delete it to start over. Use PostgreSQL for anything shared.
+
+## PostgreSQL
+
+PostgreSQL is the only relational store for fleet, facilities, hubs, orders,
+and order routes. Configure the runtime connection with `DATABASE_URL` in
+`backend/.env`; do not use a superuser account for the API:
 
 ```sql
-CREATE DATABASE IF NOT EXISTS prithibiroute CHARACTER SET utf8mb4;
-CREATE USER IF NOT EXISTS 'prithibiroute_app'@'127.0.0.1'
-  IDENTIFIED BY 'choose_a_strong_local_password';
-GRANT SELECT, INSERT, CREATE ON prithibiroute.* TO 'prithibiroute_app'@'127.0.0.1';
+CREATE ROLE prithibiroute_app LOGIN PASSWORD 'choose_a_strong_local_password'
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE DATABASE prithibiroute_db OWNER postgres;
+GRANT CONNECT ON DATABASE prithibiroute_db TO prithibiroute_app;
 ```
 
-Copy `.env.example` to `.env`, then set `MYSQL_PASSWORD` to the same password
-you chose for the application user. Do not use the MySQL root account for the
-backend, commit `.env`, or share your password. Start the API with:
+Run the schema migration using a database account with DDL privileges. The
+runtime role only needs `CONNECT`, schema `USAGE`, table `SELECT/INSERT/UPDATE/
+DELETE`, and sequence `USAGE/SELECT/UPDATE`. Use `MIGRATION_DATABASE_URL` only
+for migrations; leave it unset for normal API startup. `backend/.env` is ignored
+by Git, and `.env.example` contains placeholders only.
 
 ```powershell
 Copy-Item .env.example .env
+# Set DATABASE_URL to the dedicated application role.
+# Set MIGRATION_DATABASE_URL temporarily to a migration-capable connection.
 .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python -m scripts.migrate_order_management
+# Remove/unset MIGRATION_DATABASE_URL after the migration.
 python -m uvicorn app.main:app --reload
 ```
 
-On startup, the app verifies the MySQL connection and creates the `drivers`,
-`trucks`, and `trips` tables if they do not exist. With
-`MYSQL_SEED_DEMO_DATA=true`, it inserts the supplied fake records only when all
-three tables are empty; it never replaces existing fleet records. Set
-`DATA_SOURCE=demo` to use JSON data explicitly for tests or offline work.
-Connection/configuration errors stop startup rather than silently switching
-data sources.
+The migration creates the schema without deleting existing tables or rows, then
+converts existing tier-1 facilities into Mother Hubs and tier-3/4/5 facilities
+into Subhubs. Each Subhub is linked to its geographically nearest Mother Hub.
+Startup verifies PostgreSQL and refuses an unmigrated schema rather than trying
+DDL with the runtime role. `POSTGRES_SEED_DEMO_DATA=true` seeds the existing
+fictional fixture records only when all existing fleet collections are empty;
+it never mixes sample records into a partially populated database. Set
+`DATA_SOURCE=demo` only for explicit offline tests.
+
+To replace the existing demo hub/facility catalog with the approved West Bengal
+catalog, run:
+
+```powershell
+python -m scripts.replace_hub_catalog
+```
 
 The checked-in sample fleet uses fictional names and synthetic 10-digit
 contact-number values. Licence and vehicle registration values are fictional.
@@ -92,16 +151,16 @@ The script updates only rows with the original `driver-demo-*`,
 `truck-demo-*`, and `trip-demo-*` IDs, renames those IDs, and updates their
 references. It leaves records created with other IDs unchanged. It requires
 `UPDATE` permission on the application database; if necessary, grant it from
-an administrative Workbench connection:
+an administrative PostgreSQL session:
 
 ```sql
-GRANT UPDATE ON prithibiroute.* TO 'prithibiroute_app'@'127.0.0.1';
+GRANT UPDATE ON ALL TABLES IN SCHEMA public TO prithibiroute_app;
 ```
 
 ### Importing and using the OSM road network
 
 The supplied `.osm.pbf` is read-only. Import a bounded Kolkata/Howrah/New Town
-region into the project's derived SQLite road-graph file (not MySQL fleet data):
+region into the project's derived SQLite road-graph file (not PostgreSQL fleet data):
 
 ```powershell
 .\venv\Scripts\Activate.ps1
@@ -112,7 +171,7 @@ python -m scripts.import_osm_pbf --pbf "C:\Users\HP\Downloads\ml_proj\ml_proj\ea
 The default bounding box is `88.15,22.35,88.65,22.75`; supply
 `--bbox MIN_LON MIN_LAT MAX_LON MAX_LAT` to change it. Re-running the importer
 rebuilds the derived `data/road_network.sqlite` file. Do not point `--output`
-at the source PBF or MySQL database.
+at the source PBF or PostgreSQL database.
 
 `POST /routes/network` accepts source/destination labels, their latitude and
 longitude coordinates, and `preference` (`fastest` or `shortest`). The frontend
@@ -123,10 +182,56 @@ road-class defaults; it is not live traffic. Fuel and CO₂ are returned as
 `null` until the ML models are integrated. The existing `/routes/compare` and
 `/routes/optimize` endpoints remain synthetic connectivity responses.
 
+### Customer orders and priority routes
+
+The Admin Dashboard's **Orders** tab reserves a unique ID in PostgreSQL before
+showing the form. `POST /api/orders` geocodes the entered address, selects the
+nearest active Mother Hub with Haversine distance, and calculates road legs
+against the imported directed OSM graph. If the local graph is missing or
+cannot route a leg, the configured `ROUTING_URL` OSRM-compatible road service
+is used. Normal orders choose the shortest actual routable path through an
+active Subhub attached to that Mother Hub.
+High and Critical orders skip Subhubs and use a direct road route. Critical
+orders remain visibly marked as critical.
+
+Each order is assigned to the highest-rated eligible on-duty driver and an idle
+truck compatible with that driver's recorded truck assignment. Drivers or
+trucks already assigned to an `ASSIGNED`/`IN_TRANSIT` order or a `planned`/
+`in_progress` trip are skipped. The response includes driver and truck IDs and
+display details; if no eligible pair is available, order creation returns HTTP
+409.
+
+The order-create response includes the actual route candidates used for
+selection, with distance, duration, geometry, and stops. Normal orders compare
+their active Subhub routes; direct routes request alternatives from the routing
+service or use distinct fastest/shortest local OSM paths. The service may return
+fewer than three distinct routes. Fuel and CO2 remain `null` until validated
+vehicle-specific estimates are available.
+
+No order is persisted if geocoding fails, no active hub exists, or neither
+routing service can produce a route, or no eligible driver is available. The
+route distance, estimated duration,
+stops, and geometry are stored in `orders` and `order_routes`. Duration comes
+from the selected routing source and is not live traffic. Customer addresses
+are sent to the configured Nominatim-compatible `GEOCODER_URL`; when the local
+OSM graph cannot route a leg, its coordinates are sent to `ROUTING_URL`.
+Configure an approved/local geocoder if address privacy or rate limits require
+it, and use a local OSRM service if routing coordinates must remain on-premises.
+Import an OSM PBF covering the hubs and customer area to prefer local routing.
+
+The relational schema adds `mother_hubs`, `sub_hubs`, `order_id_reservations`,
+`orders`, and `order_routes`, with foreign keys, uniqueness, checks, and
+priority/hub/date indexes. Existing `facilities` remain the source of hub
+locations; no coordinates are hardcoded in application logic.
+
+The existing sign-in is a frontend-only demonstration and is not enforced by
+the API. Do not expose this backend publicly as an authenticated production
+service until server-side authentication and admin authorization are added.
+
 ### Adding fleet records
 
 Use the `POST` endpoints in `/docs` to add drivers, trucks, or trips. The API
-generates record IDs and saves each new record to MySQL. Driver phone values
+generates record IDs and saves each new record to PostgreSQL. Driver phone values
 must contain exactly 10 digits. The driver, truck, and trip `GET` endpoints
 will include newly created records. Writes return `503` in explicit demo mode.
 
@@ -147,13 +252,11 @@ The existing fake demo records are not automatically replaced or edited by
 these create endpoints.
 
 Truck payload capacity is stored and returned using the field name `Payload`
-(kilograms). If your MySQL database already has the older `capacity_kg` column,
-stop the backend and connect to MySQL Workbench with your administrator
-account. Run this one-time migration before restarting the backend:
+(kilograms). If your PostgreSQL database already has the older `capacity_kg`
+column, stop the backend and run this one-time migration before restarting:
 
 ```sql
-USE prithibiroute;
-ALTER TABLE trucks RENAME COLUMN capacity_kg TO Payload;
+ALTER TABLE trucks RENAME COLUMN capacity_kg TO "Payload";
 ```
 
 This renames the column and preserves its existing values. Alternatively, the

@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.main import app
 from app.db.models import Base
+from app.db.postgres import seed_address_catalog
 from app.repositories.store import FleetStore
 
 
@@ -30,6 +31,7 @@ def mysql_client(monkeypatch: pytest.MonkeyPatch):
     )
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    seed_address_catalog(sessions)
     try:
         with TestClient(app) as test_client:
             test_client.app.state.fleet_store = FleetStore(sessions)

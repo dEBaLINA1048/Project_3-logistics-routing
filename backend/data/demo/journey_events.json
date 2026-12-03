@@ -1,0 +1,8 @@
+[
+  {"id":1,"trip_id":"TRP-001","tracking_code":"WB-FC1-001","facility_id":"FAC-WB-001","tier":1,"status":"received","location":"Panchla","description":"Package received at the fulfilment centre","occurred_at":"2026-11-22T06:10:00Z"},
+  {"id":2,"trip_id":"TRP-001","tracking_code":"WB-FC1-001","facility_id":"FAC-WB-003","tier":2,"status":"sorted","location":"Simla","description":"Package sorted for the Kolkata destination cluster","occurred_at":"2026-11-22T07:25:00Z"},
+  {"id":3,"trip_id":"TRP-001","tracking_code":"WB-FC1-001","facility_id":"FAC-WB-004","tier":3,"status":"at_delivery_station","location":"New Town","description":"Package arrived at the local delivery station","occurred_at":"2026-11-22T08:05:00Z"},
+  {"id":4,"trip_id":"TRP-002","tracking_code":"WB-MFC-002","facility_id":"FAC-WB-004","tier":3,"status":"dispatched","location":"New Town","description":"Package dispatched for neighbourhood delivery","occurred_at":"2026-11-22T08:40:00Z"},
+  {"id":5,"trip_id":"TRP-002","tracking_code":"WB-MFC-002","facility_id":"FAC-WB-006","tier":4,"status":"out_for_delivery","location":"Kolkata","description":"Neighbourhood partner hub handed the package to the associate","occurred_at":"2026-11-22T09:10:00Z"},
+  {"id":6,"trip_id":"TRP-002","tracking_code":"WB-MFC-002","facility_id":"FAC-WB-007","tier":5,"status":"received","location":"New Town","description":"Quick-commerce order received at a micro-fulfilment centre","occurred_at":"2026-11-22T09:25:00Z"}
+]

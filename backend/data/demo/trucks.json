@@ -70,5 +70,68 @@
     "status": "idle",
     "driver_id": null,
     "route_name": null
+  },
+  {
+    "id": "TRK-009",
+    "registration_number": "WB-FIC-TRK-009",
+    "vehicle_type": "van",
+    "Payload": 1500,
+    "status": "idle",
+    "driver_id": "DRV-008",
+    "route_name": "Dankuni-Howrah Delivery Route"
+  },
+  {
+    "id": "TRK-010",
+    "registration_number": "WB-FIC-TRK-010",
+    "vehicle_type": "mini_truck",
+    "Payload": 2200,
+    "status": "idle",
+    "driver_id": "DRV-009",
+    "route_name": "South Kolkata Local Route"
+  },
+  {
+    "id": "TRK-011",
+    "registration_number": "WB-FIC-TRK-011",
+    "vehicle_type": "van",
+    "Payload": 1400,
+    "status": "idle",
+    "driver_id": "DRV-010",
+    "route_name": "North Kolkata Delivery Route"
+  },
+  {
+    "id": "TRK-012",
+    "registration_number": "WB-FIC-TRK-012",
+    "vehicle_type": "mini_truck",
+    "Payload": 2500,
+    "status": "idle",
+    "driver_id": "DRV-011",
+    "route_name": "Kalyani Regional Route"
+  },
+  {
+    "id": "TRK-013",
+    "registration_number": "WB-FIC-TRK-013",
+    "vehicle_type": "truck",
+    "Payload": 6000,
+    "status": "idle",
+    "driver_id": "DRV-012",
+    "route_name": "Uluberia Corridor Route"
+  },
+  {
+    "id": "TRK-014",
+    "registration_number": "WB-FIC-TRK-014",
+    "vehicle_type": "van",
+    "Payload": 1200,
+    "status": "garage",
+    "driver_id": null,
+    "route_name": null
+  },
+  {
+    "id": "TRK-015",
+    "registration_number": "WB-FIC-TRK-015",
+    "vehicle_type": "truck",
+    "Payload": 7500,
+    "status": "garage",
+    "driver_id": null,
+    "route_name": null
   }
 ]

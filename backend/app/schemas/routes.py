@@ -125,7 +125,7 @@ class HealthResponse(BaseModel):
                 "api_version": "1.0.0",
                 "server_status": "ok",
                 "ml_model_status": "not integrated",
-                "dataset_status": "mysql",
+                "dataset_status": "postgres",
             }
         }
     )
@@ -134,7 +134,7 @@ class HealthResponse(BaseModel):
     api_version: str
     server_status: Literal["ok"]
     ml_model_status: Literal["not integrated"]
-    dataset_status: Literal["demo", "mysql"]
+    dataset_status: Literal["demo", "postgres"]
 
 
 class RouteComparisonResponse(BaseModel):

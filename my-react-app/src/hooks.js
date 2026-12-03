@@ -142,8 +142,22 @@ function buildOptions(roads, truck, region) {
 
 export const option = (data, pref) => data.options[pref];
 
+// A trip made for a customer order (the trip carries `order`, attached in App) already has real roads:
+// the routes the backend saved for the order (via each sub-hub, or direct alternatives). Null otherwise.
+function orderRoads(order) {
+  const roads = (order?.route_options ?? []).filter((o) => o.geometry?.length > 1)
+    .map((o) => ({ line: o.geometry, km: o.distance_km, min: o.duration_minutes }));
+  if (!roads.length && order?.route_coordinates?.length > 1) {
+    roads.push({ line: order.route_coordinates, km: order.route_distance_km, min: order.estimated_travel_time_minutes });
+  }
+  return roads.length ? distinct(roads) : null;
+}
+const orderKey = (order) => (order ? `${order.order_id}|${order.route_coordinates?.length ?? 0}|${order.route_options?.length ?? 0}` : null);
+
 /** Candidate roads for a trip, plus fastest / balanced / greenest options worked out for its truck. */
 export function loadRoutes(trip, truck) {
+  const own = orderRoads(trip?.order);
+  if (own) return Promise.resolve({ from: own[0].line[0], to: own[0].line.at(-1), via: "backend", roads: own, options: buildOptions(own, truck, regionOf(trip)) });
   const from = locate(trip?.source), to = locate(trip?.destination);
   if (!from || !to || String(from) === String(to)) return Promise.resolve(null);
   return cached(`roads|${from}|${to}`, () => loadCandidates(trip, from, to))
@@ -152,9 +166,13 @@ export function loadRoutes(trip, truck) {
 
 // The same, as a hook. Returns null when the trip's places can't be located; `data` is missing while roads load.
 export function useRoutes(trip, truck) {
-  const from = locate(trip?.source), to = locate(trip?.destination);
+  // Keyed on the order's identity, not the object: a poll returns a fresh copy every few seconds and the map must not jump.
+  const key = orderKey(trip?.order);
+  const own = useMemo(() => orderRoads(trip?.order), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const from = own ? own[0].line[0] : locate(trip?.source), to = own ? own[0].line.at(-1) : locate(trip?.destination);
   const ok = from && to && String(from) !== String(to);
-  const { data: found, error } = useCached(ok ? `roads|${from}|${to}` : null, () => loadCandidates(trip, from, to));
+  const { data: fetched, error } = useCached(ok && !own ? `roads|${from}|${to}` : null, () => loadCandidates(trip, from, to));
+  const found = useMemo(() => (own ? { via: "backend", roads: own } : fetched), [own, fetched]);
   const vt = truck?.vehicle_type, payload = truck?.Payload, region = regionOf(trip);
   return useMemo(() => {
     if (!ok) return null;

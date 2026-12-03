@@ -2,13 +2,14 @@ import { useRef, useState } from "react";
 import { ClipboardList, Info, Navigation, PackageCheck, Route, Star, Truck, Users, Warehouse } from "lucide-react";
 import { regionOf, tripFor } from "../data/places";
 import CarbonToasts from "../components/CarbonToasts";
+import OrdersPanel from "../components/OrdersPanel";
 import PlannerPanel from "../components/PlannerPanel";
 import TableTools from "../components/TableTools";
 import { Title, Stat, Status, Region } from "../components/ui";
 import { useRoutes } from "../hooks";
 import { useT } from "../i18n";
 
-const TABS = ["overview", "drivers", "trucks", "trips"];
+const TABS = ["overview", "orders", "drivers", "trucks", "trips"];
 const STATUSES = { drivers: ["on_duty", "off_duty"], trucks: ["on_road", "garage", "idle"], trips: ["planned", "in_progress", "completed", "cancelled"] };
 const initials = (name) => name.split(" ").map((w) => w[0]).join("");
 const matches = (q, ...fields) => !q || fields.some((f) => f && String(f).toLowerCase().includes(q));
@@ -16,7 +17,7 @@ const pct = (x) => (x.parcels_total ? (x.parcels_delivered / x.parcels_total) * 
 const dash = <span className="dash">—</span>;
 
 // Every record shown here comes from the backend; ids on a trip may point at a driver or truck that isn't in the lists.
-export default function AdminDashboard({ drivers, trucks, trips, summary, plans, assignPlan, notes, sendNote, deliveries }) {
+export default function AdminDashboard({ drivers, trucks, trips, summary, plans, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }) {
   const t = useT();
   const [tab, setTab] = useState("overview");
   const [planFor, setPlanFor] = useState(() => (drivers.find((d) => tripFor(trips, d.id)) ?? drivers[0])?.id); // driver shown in the planning panel
@@ -80,7 +81,8 @@ export default function AdminDashboard({ drivers, trucks, trips, summary, plans,
               <thead><tr><th>{t("th.truck")}</th><th>{t("th.driver")}</th><th>{t("th.parcels")}</th><th>{t("th.route")}</th><th /></tr></thead>
               <tbody>
                 {trucks.map((x) => {
-                  const d = driverOf(x.driver_id), trip = running.find((y) => y.truck_id === x.id);
+                  // A truck out on a customer order has no permanent driver; show whoever is driving its trip.
+                  const trip = running.find((y) => y.truck_id === x.id), d = driverOf(x.driver_id) ?? driverOf(trip?.driver_id);
                   return (
                     <tr key={x.id} className={d && d.id === planFor ? "sel" : ""}>
                       <td><b>{x.id}</b><small>{x.registration_number}</small></td>
@@ -96,10 +98,12 @@ export default function AdminDashboard({ drivers, trucks, trips, summary, plans,
           </div>
 
           <div className="ov-side" ref={panel}>
-            {planned && <PlannerPanel key={planFor} driver={planned} truck={truckOf(planned.truck_id)} trip={tripFor(trips, planFor)} plan={plans[planFor]} {...{ assignPlan, notes, sendNote }} />}
+            {planned && <PlannerPanel key={planFor} driver={planned} truck={truckOf(tripFor(trips, planFor)?.truck_id ?? planned.truck_id)} trip={tripFor(trips, planFor)} plan={plans[planFor]} {...{ assignPlan, notes, sendNote }} />}
           </div>
         </div>
       </>)}
+
+      {tab === "orders" && <OrdersPanel {...{ orders, place, setStatus, plan }} />}
 
       {tab === "drivers" && (
         <div className="card scroll"><Title>{t("roster.title")}</Title>

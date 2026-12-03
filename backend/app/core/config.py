@@ -16,26 +16,45 @@ class Settings:
     """Settings loaded from environment variables."""
 
     data_source: str
-    mysql_host: str
-    mysql_port: int
-    mysql_user: str
-    mysql_password: str
-    mysql_database: str
-    mysql_seed_demo_data: bool
+    postgres_host: str
+    postgres_port: int
+    postgres_user: str
+    postgres_password: str
+    postgres_database: str
+    postgres_seed_demo_data: bool
+    geocoder_user_agent: str
+    sqlite_path: str
+    database_url: str
+    migration_database_url: str
+    routing_url: str
 
 
 def get_settings() -> Settings:
-    """Load settings; MySQL is the runtime default and demo mode is explicit."""
-    data_source = os.getenv("DATA_SOURCE", "mysql").strip().lower()
-    if data_source not in {"mysql", "demo"}:
-        raise ValueError("DATA_SOURCE must be either 'mysql' or 'demo'.")
+    """Load settings; PostgreSQL is the runtime default.
+
+    `sqlite` keeps everything in one local file (no database server needed) and
+    `demo` serves the read-only JSON fixtures; both are for local use only.
+    """
+    data_source = os.getenv("DATA_SOURCE", "postgres").strip().lower()
+    if data_source not in {"postgres", "sqlite", "demo"}:
+        raise ValueError("DATA_SOURCE must be 'postgres', 'sqlite' or 'demo'.")
     return Settings(
         data_source=data_source,
-        mysql_host=os.getenv("MYSQL_HOST", "127.0.0.1").strip(),
-        mysql_port=int(os.getenv("MYSQL_PORT", "3306")),
-        mysql_user=os.getenv("MYSQL_USER", "prithibiroute_app").strip(),
-        mysql_password=os.getenv("MYSQL_PASSWORD", ""),
-        mysql_database=os.getenv("MYSQL_DATABASE", "prithibiroute").strip(),
-        mysql_seed_demo_data=os.getenv("MYSQL_SEED_DEMO_DATA", "true").lower()
+        postgres_host=os.getenv("POSTGRES_HOST", "127.0.0.1").strip(),
+        postgres_port=int(os.getenv("POSTGRES_PORT", "5432")),
+        postgres_user=os.getenv("POSTGRES_USER", "prithibiroute_app").strip(),
+        postgres_password=os.getenv("POSTGRES_PASSWORD", ""),
+        postgres_database=os.getenv("POSTGRES_DATABASE", "prithibiroute").strip(),
+        postgres_seed_demo_data=os.getenv("POSTGRES_SEED_DEMO_DATA", "true").lower()
         in {"1", "true", "yes", "on"},
+        geocoder_user_agent=os.getenv(
+            "GEOCODER_USER_AGENT", "PrithibiRoute/1.0 (logistics order routing)"
+        ).strip(),
+        sqlite_path=os.getenv("SQLITE_PATH", "data/prithibiroute.sqlite").strip(),
+        database_url=os.getenv("DATABASE_URL", "").strip(),
+        migration_database_url=os.getenv("MIGRATION_DATABASE_URL", "").strip(),
+        routing_url=os.getenv(
+            "ROUTING_URL",
+            "https://router.project-osrm.org/route/v1/driving",
+        ).strip(),
     )

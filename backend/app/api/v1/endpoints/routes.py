@@ -5,7 +5,7 @@ from typing import Literal
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 
 from app.services.osm_network import (
     DEFAULT_ROAD_DATABASE,
@@ -20,6 +20,8 @@ from app.schemas.routes import (
     RouteOptimizationRequest,
     RouteOptimizationResponse,
 )
+from app.repositories.facilities import list_facilities
+from app.schemas.fleet import TierRoutePlan, TierRouteRequest, TierRouteStep
 
 router = APIRouter(prefix="/routes", tags=["routes"])
 OSM_NOTICE = (
@@ -122,6 +124,55 @@ def optimize_route(
         destination=request.destination,
         selected_preference=preference,
         optimized_route=_route_metrics(preference),
+    )
+
+
+@router.post("/tier-plan", response_model=TierRoutePlan)
+def plan_across_facility_tiers(
+    body: TierRouteRequest,
+    request: Request,
+) -> TierRoutePlan:
+    """Build a West Bengal handoff plan across the registered facility tiers."""
+    facilities = list_facilities(request.app.state.fleet_store)
+    by_id = {facility.id: facility for facility in facilities}
+    origin = by_id.get(body.origin_facility_id)
+    destination = by_id.get(body.destination_facility_id)
+    if origin is None:
+        raise HTTPException(status_code=404, detail=f"Unknown origin facility: {body.origin_facility_id}")
+    if destination is None:
+        raise HTTPException(status_code=404, detail=f"Unknown destination facility: {body.destination_facility_id}")
+
+    def distance_to_destination(facility) -> float:
+        return (facility.latitude - destination.latitude) ** 2 + (
+            facility.longitude - destination.longitude
+        ) ** 2
+
+    # Hand off through the facility of each intermediate tier that is nearest the destination,
+    # not simply the first one registered (which could be at the other end of the state).
+    selected = [origin]
+    low = min(origin.tier + 1, body.destination_tier)
+    high = body.destination_tier
+    for tier in range(low, high + 1):
+        candidates = [facility for facility in facilities if facility.tier == tier]
+        match = min(candidates, key=distance_to_destination, default=None)
+        if match and match.id not in {facility.id for facility in selected}:
+            selected.append(match)
+    if destination.id not in {facility.id for facility in selected}:
+        selected.append(destination)
+
+    return TierRoutePlan(
+        origin_facility_id=origin.id,
+        destination_facility_id=destination.id,
+        preference=body.preference,
+        steps=[
+            TierRouteStep(
+                tier=facility.tier,
+                facility_id=facility.id,
+                facility_name=facility.name,
+                facility_type=facility.facility_type,
+            )
+            for facility in selected
+        ],
     )
 
 

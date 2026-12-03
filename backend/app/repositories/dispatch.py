@@ -1,4 +1,4 @@
-"""Control-room messages and route plans, kept in memory (demo) or in SQL (MySQL)."""
+"""Control-room messages and route plans, kept in memory (demo) or in SQL (PostgreSQL)."""
 
 from datetime import datetime, timezone
 from threading import Lock

@@ -14,6 +14,8 @@ __pycache__/
 # Local database files
 data/road_network.sqlite
 data/road_network.sqlite-journal
+data/prithibiroute.sqlite
+data/prithibiroute.sqlite-journal
 
 # Testing
 .pytest_cache/
@@ -30,5 +32,6 @@ htmlcov/
 
 # Logs
 *.log
-# One-time MySQL setup script (contains the app password)
+# One-time PostgreSQL setup script (contains the app password)
+postgres_setup.sql
 mysql_setup.sql

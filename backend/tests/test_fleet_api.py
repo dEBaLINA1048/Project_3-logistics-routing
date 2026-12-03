@@ -13,7 +13,7 @@ def test_driver_roster_returns_fake_records(client: TestClient) -> None:
     response = client.get("/api/v1/drivers")
     assert response.status_code == 200
     drivers = response.json()
-    assert len(drivers) == 7
+    assert len(drivers) == 15
     assert all(driver["name"] != "Demo Driver" for driver in drivers)
     assert all(len(driver["phone"]) == 10 for driver in drivers)
 
@@ -21,7 +21,7 @@ def test_driver_roster_returns_fake_records(client: TestClient) -> None:
 def test_truck_list_returns_fleet(client: TestClient) -> None:
     response = client.get("/api/v1/trucks")
     assert response.status_code == 200
-    assert len(response.json()) == 8
+    assert len(response.json()) == 15
     assert response.json()[0]["Payload"] == 2000
     assert "capacity_kg" not in response.json()[0]
 
@@ -34,14 +34,84 @@ def test_trip_list_labels_estimates_as_mock(client: TestClient) -> None:
     assert all(trip["is_mock_estimate"] for trip in trips)
 
 
+def test_west_bengal_facility_hierarchy_returns_demo_records(client: TestClient) -> None:
+    response = client.get("/api/v1/facilities")
+    assert response.status_code == 200
+    facilities = response.json()
+    assert len(facilities) == 18
+    assert {facility["tier"] for facility in facilities} == {1, 3}
+    assert len([facility for facility in facilities if facility["tier"] == 1]) == 5
+    assert len([facility for facility in facilities if facility["tier"] == 3]) == 13
+    assert all(facility["pincode"].isdigit() for facility in facilities)
+
+
+def test_create_facility_persists_to_sql_store(mysql_client: TestClient) -> None:
+    payload = {
+        "name": "Siliguri Delivery Station",
+        "code": "WB-SLG-01",
+        "facility_type": "Delivery Station",
+        "tier": 3,
+        "district": "Darjeeling",
+        "city": "Siliguri",
+        "address": "Siliguri service zone",
+        "pincode": "734001",
+        "latitude": 26.7271,
+        "longitude": 88.3953,
+    }
+    response = mysql_client.post("/api/v1/facilities", json=payload)
+    assert response.status_code == 201
+    created = response.json()
+    assert created["id"]
+    assert created["status"] == "active"
+
+
+def test_admin_high_priority_delivery_is_created_in_demo_mode(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/trips/deliveries",
+        json={
+            "source": "Panchla",
+            "destination": "New Town",
+            "parcels_total": 3,
+            "priority": "high",
+        },
+    )
+    assert response.status_code == 201
+    delivery = response.json()
+    assert delivery["priority"] == "high"
+    assert delivery["routing_mode"] == "direct"
+    assert delivery["origin_facility_id"] == "FAC-WB-001"
+    assert delivery["destination_facility_id"] == "FAC-WB-101"
+    assert "Direct:" in delivery["route_name"]
+
+
+def test_package_journey_and_tier_route_plan(client: TestClient) -> None:
+    events = client.get("/api/v1/journeys", params={"trip_id": "TRP-001"})
+    assert events.status_code == 200
+    assert events.json()
+    assert [event["tier"] for event in events.json()] == [1, 2, 3]
+
+    plan = client.post(
+        "/routes/tier-plan",
+        json={
+            "origin_facility_id": "FAC-WB-001",
+            "destination_facility_id": "FAC-WB-101",
+            "destination_tier": 3,
+            "preference": "balanced",
+        },
+    )
+    assert plan.status_code == 200
+    tiers = [step["tier"] for step in plan.json()["steps"]]
+    assert tiers == [1, 3]
+
+
 def test_dashboard_summary_matches_demo_records(client: TestClient) -> None:
     response = client.get("/api/v1/dashboard/summary")
     assert response.status_code == 200
     assert response.json() == {
-        "drivers_total": 7,
-        "drivers_on_duty": 5,
-        "trucks_total": 8,
-        "trucks_in_garage": 2,
+        "drivers_total": 15,
+        "drivers_on_duty": 10,
+        "trucks_total": 15,
+        "trucks_in_garage": 4,
         "trucks_on_road": 5,
         "trips_in_progress": 5,
         "trips_completed": 2,

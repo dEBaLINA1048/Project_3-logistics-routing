@@ -1,11 +1,13 @@
 """Tests for SQL-backed fleet record storage using SQLite."""
 
+import json
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Base, DriverRecord
-from app.db.mysql import _seed_empty_database
-from app.repositories.store import FleetStore
+from app.db.postgres import _seed_empty_database
+from app.repositories.store import DATA_DIRECTORY, FleetStore
 
 
 def test_sql_store_reads_seeded_fleet_records() -> None:
@@ -16,10 +18,11 @@ def test_sql_store_reads_seeded_fleet_records() -> None:
 
     _seed_empty_database(sessions)
 
-    assert store.mode == "mysql"
-    assert len(store.list_records("drivers")) == 7
-    assert len(store.list_records("trucks")) == 8
-    assert len(store.list_records("trips")) == 7
+    assert store.mode == "postgres"
+    # Every fixture record is seeded (the counts follow the JSON files).
+    for collection in ("drivers", "trucks", "trips"):
+        with (DATA_DIRECTORY / f"{collection}.json").open(encoding="utf-8") as file:
+            assert len(store.list_records(collection)) == len(json.load(file))
 
     engine.dispose()
 

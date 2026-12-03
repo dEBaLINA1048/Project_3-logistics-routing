@@ -1,4 +1,4 @@
-"""Demo JSON or MySQL fleet data store."""
+"""Demo JSON or PostgreSQL fleet data store."""
 
 import json
 from collections.abc import Mapping
@@ -9,14 +9,24 @@ from uuid import uuid4
 from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import DriverRecord, TripRecord, TruckRecord
+from app.db.models import (
+    AddressRecord,
+    DriverRecord,
+    FacilityRecord,
+    JourneyEventRecord,
+    TripRecord,
+    TruckRecord,
+)
 
 DATA_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "demo"
-COLLECTIONS = ("drivers", "trucks", "trips")
+COLLECTIONS = ("drivers", "trucks", "trips", "facilities", "journey_events", "addresses")
 RECORD_MODELS = {
     "drivers": DriverRecord,
     "trucks": TruckRecord,
     "trips": TripRecord,
+    "facilities": FacilityRecord,
+    "journey_events": JourneyEventRecord,
+    "addresses": AddressRecord,
 }
 
 
@@ -43,7 +53,7 @@ class FleetStore:
 
     @property
     def mode(self) -> str:
-        return "mysql" if self._sessions is not None else "demo"
+        return "postgres" if self._sessions is not None else "demo"
 
     def list_records(self, collection: str) -> list[dict[str, Any]]:
         if collection not in COLLECTIONS:
@@ -67,9 +77,13 @@ class FleetStore:
         if collection not in COLLECTIONS:
             raise ValueError(f"Unknown collection: {collection}")
         if self._sessions is None:
-            raise StoreNotWritableError(
-                "Creating records requires the MySQL data source."
-            )
+            if collection not in {"trips"}:
+                raise StoreNotWritableError(
+                    "Creating this record requires the PostgreSQL data source."
+                )
+            created = {"id": f"TRP-{str(uuid4())[:8].upper()}", **record}
+            self._demo_data[collection].append(created.copy())
+            return created
 
         model = RECORD_MODELS[collection]
         created = {"id": str(uuid4()), **record}
@@ -95,6 +109,17 @@ class FleetStore:
             if trip is None:
                 return None
             trip.update(advance(trip))
+            if trip["status"] == "completed":
+                truck = next(
+                    (
+                        item
+                        for item in self._demo_data["trucks"]
+                        if item["id"] == trip["truck_id"]
+                    ),
+                    None,
+                )
+                if truck is not None:
+                    truck["status"] = "idle"
             return trip.copy()
         with self._sessions.begin() as session:
             record = session.get(TripRecord, trip_id, with_for_update=True)
@@ -103,4 +128,10 @@ class FleetStore:
             current = {c.key: getattr(record, c.key) for c in TripRecord.__mapper__.column_attrs}
             changes = advance(current)
             session.execute(update(TripRecord).where(TripRecord.id == trip_id).values(**changes))
+            if changes["status"] == "completed":
+                session.execute(
+                    update(TruckRecord)
+                    .where(TruckRecord.id == record.truck_id)
+                    .values(status="idle")
+                )
             return {**current, **changes}

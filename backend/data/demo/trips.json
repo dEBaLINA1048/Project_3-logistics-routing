@@ -12,7 +12,10 @@
     "estimated_travel_time_minutes": 35,
     "estimated_fuel_consumption_liters": 3.2,
     "estimated_co2_emissions_kg": 8.45,
-    "is_mock_estimate": true
+    "is_mock_estimate": true,
+    "tracking_code": "WB-FC1-001",
+    "origin_facility_id": "FAC-WB-001",
+    "destination_facility_id": "FAC-WB-004"
   },
   {
     "id": "TRP-002",
@@ -27,7 +30,10 @@
     "estimated_travel_time_minutes": 48,
     "estimated_fuel_consumption_liters": 2.8,
     "estimated_co2_emissions_kg": 7.39,
-    "is_mock_estimate": true
+    "is_mock_estimate": true,
+    "tracking_code": "WB-MFC-002",
+    "origin_facility_id": "FAC-WB-004",
+    "destination_facility_id": "FAC-WB-007"
   },
   {
     "id": "TRP-003",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LoaderCircle, LogOut, RefreshCw } from "lucide-react";
-import { deliverParcel, getDispatch, getFleet, getTrips, markRead, sendMessage, setPlan } from "./api";
+import { deliverParcel, getDispatch, getFleet, getOrders, getTrips, getTrucks, markRead, placeOrder, sendMessage, setOrderStatus, setPlan } from "./api";
 import { tripFor } from "./data/places";
 import { LangSwitch } from "./components/ui";
 import Notifications from "./components/Notifications";
@@ -29,6 +29,7 @@ export default function App() {
   // signed-in screen sees them. `deliveries` stays null until the first answer, so old ones don't pop up as new.
   const [dispatch, setDispatch] = useState(EMPTY_DISPATCH);
   const [toasted, setToasted] = useState(() => new Set()); // message ids already popped up on this screen
+  const [orders, setOrders] = useState([]); // customer orders from the backend, newest first
 
   const signedIn = !!session;
   useEffect(() => {
@@ -38,16 +39,25 @@ export default function App() {
     return () => { live = false; };
   }, [signedIn, attempt]);
 
-  const trips = useMemo(() => fleet?.trips ?? [], [fleet]);
+  // A trip started from a customer order carries that order (its tracking code is the order id), so the plan
+  // panel and the driver's map can show the order's real hub-to-customer routes.
+  const trips = useMemo(() => {
+    const byId = new Map(orders.map((o) => [o.order_id, o]));
+    return (fleet?.trips ?? []).map((x) => (byId.has(x.tracking_code) ? { ...x, order: byId.get(x.tracking_code) } : x));
+  }, [fleet, orders]);
 
   const me = session?.id;
   const role = session?.role;
   // A driver only fetches their own messages; the control room fetches everyone's. Trips are re-read too, so
   // parcels a driver hands over show up on the control room's screen.
-  const refresh = useCallback(() => Promise.all([getDispatch(role === "driver" ? me : undefined), getTrips()]).then(([d, latest]) => {
-    setDispatch(d);
-    setFleet((f) => f && { ...f, trips: latest });
-  }, () => {}), [role, me]);
+  const refresh = useCallback(() => {
+    const mine = role === "driver" ? me : undefined;
+    return Promise.all([getDispatch(mine), getTrips(), getOrders().catch(() => null), getTrucks().catch(() => null)]).then(([d, latest, o, trucks]) => {
+      setDispatch(d);
+      setFleet((f) => f && { ...f, trips: latest, ...(trucks ? { trucks } : {}) });
+      if (o) setOrders(o);
+    }, () => {});
+  }, [role, me]);
   const loaded = !!fleet;
   useEffect(() => {
     if (!loaded) return;
@@ -63,6 +73,10 @@ export default function App() {
     setFleet((f) => f && { ...f, trips: f.trips.map((x) => (x.id === trip.id ? trip : x)) });
     refresh();
   });
+  // A new order is shown at once (top of the list), then the next poll brings everything else up to date.
+  const place = (form) => placeOrder(form).then((o) => { setOrders((list) => [o, ...list.filter((x) => x.order_id !== o.order_id)]); return o; });
+  // Starting or finishing an order also starts or finishes its driver's trip, so trips and trucks are re-read too.
+  const setStatus = (id, status) => setOrderStatus(id, status).then((o) => { setOrders((list) => list.map((x) => (x.order_id === o.order_id ? o : x))); refresh(); });
   const onRead = () => {
     setDispatch((d) => ({ ...d, messages: d.messages.map((m) => ({ ...m, read: true })) }));
     markRead(me).then(refresh, () => {});
@@ -71,7 +85,7 @@ export default function App() {
   const { messages: notes, plans, deliveries } = dispatch;
   const t = makeT(lang);
   const signIn = (s) => { saveSession(s); setSession(s); };
-  const signOut = () => { saveSession(null); setSession(null); setFleet(null); setDispatch(EMPTY_DISPATCH); };
+  const signOut = () => { saveSession(null); setSession(null); setFleet(null); setDispatch(EMPTY_DISPATCH); setOrders([]); };
 
   if (!session) return <LangCtx.Provider value={lang}><div lang={lang}><Login onLogin={signIn} {...{ lang, setLang }} /></div></LangCtx.Provider>;
 
@@ -89,11 +103,11 @@ export default function App() {
       </div></main>
     );
   } else if (role === "admin") {
-    page = <AdminDashboard drivers={fleet.drivers} trucks={fleet.trucks} summary={fleet.summary} {...{ trips, plans, assignPlan, notes, sendNote, deliveries }} />;
+    page = <AdminDashboard drivers={fleet.drivers} trucks={fleet.trucks} summary={fleet.summary} {...{ trips, plans, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }} />;
   } else if (driver) {
     // An off-duty driver has no truck of their own, so fall back to the one their last trip used.
     const trip = tripFor(trips, driver.id);
-    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (driver.truck_id ?? trip?.truck_id))} trip={trip} plan={plans[driver.id]} deliver={deliver} />;
+    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (trip?.truck_id ?? driver.truck_id))} trip={trip} plan={plans[driver.id]} deliver={deliver} orders={orders.filter((o) => o.assigned_driver_id === driver.id)} />;
   } else {
     page = <main className="wrap"><div className="card state"><h2>{t("load.noRecord")}</h2></div></main>;
   }

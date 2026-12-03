@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, CircleCheck, Clock, MapPin, Navigation, Ruler } from "lucide-react";
+import { Check, ChevronDown, CircleCheck, Clock, MapPin, Navigation, Phone, Ruler, Warehouse } from "lucide-react";
 import RouteMap from "../components/RouteMap";
 import RouteOptions from "../components/RouteOptions";
 import { Title, Status, Region } from "../components/ui";
@@ -9,8 +9,28 @@ import { useT } from "../i18n";
 
 const CHECKS = 5; // handover steps, worded in i18n as check.0 … check.4
 
-// The backend counts a trip's parcels but doesn't itemise them, so the list below is numbered from those counts.
-export default function DriverDashboard({ me, truck, trip, plan, deliver }) {
+// Customer orders the backend assigned to this driver (newest first), shown below the trip.
+function MyOrders({ orders }) {
+  const t = useT();
+  return (
+    <div className="card"><Title right={<span className="tag gold">{orders.length}</span>}>{t("ord.mine")}</Title>
+      {orders.length ? (
+        <ul className="my-orders">{orders.map((o) => (
+          <li key={o.order_id}>
+            <div className="order-id"><b>{o.order_id}</b><span className={`tag ${ORDER_TONE[o.order_status] ?? ""}`}>{t(`ost.${o.order_status}`)}</span></div>
+            <b>{o.customer_name}</b>
+            <small><MapPin size={12} /> {t.d(o.customer_address)}</small>
+            <small><Phone size={12} /> {o.mobile_number}</small>
+            <small><Warehouse size={12} /> {t.d([o.mother_hub_name, o.subhub_name].filter(Boolean).join(" → "))} · {t("km", { n: o.route_distance_km.toFixed(1) })} · {t("min", { n: Math.round(o.estimated_travel_time_minutes) })}</small>
+          </li>
+        ))}</ul>
+      ) : <p className="empty">{t("ord.mineNone")}</p>}
+    </div>
+  );
+}
+const ORDER_TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
+
+export default function DriverDashboard({ me, truck, trip, plan, deliver, orders = [] }) {
   const t = useT();
   const [checks, setChecks] = useState([]); // steps ticked for the parcel being handed over
   const [open, setOpen] = useState(true);
@@ -20,7 +40,7 @@ export default function DriverDashboard({ me, truck, trip, plan, deliver }) {
   const route = road?.options?.[plan ?? "fastest"]; // the option the control room assigned, else the fastest
   const name = t.d(me.name), first = name.split(" ")[0];
 
-  if (!trip) return <main className="wrap driver"><div className="greet"><h1>{t("greet", { name: first })}</h1><p>{t("noTrip", { name })}</p></div></main>;
+  if (!trip) return <main className="wrap driver"><div className="greet"><h1>{t("greet", { name: first })}</h1><p>{t("noTrip", { name })}</p></div><div className="cols"><MyOrders orders={orders} /></div></main>;
 
   const n = trip.parcels_total, done = trip.parcels_delivered, live = trip.status === "in_progress";
   // Driving time still ahead: the assigned route's time (else the trip's estimate), scaled by the parcels left.
@@ -90,6 +110,7 @@ export default function DriverDashboard({ me, truck, trip, plan, deliver }) {
         <div className="card"><Title>{t("allDel")}</Title>
           <ul className="jobs">{[...Array(n)].map((_, i) => row(i))}</ul>
         </div>
+        <MyOrders orders={orders} />
       </div>
     </main>
   );

@@ -9,7 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
-import osmium
+try:
+    import osmium
+except ImportError:
+    osmium = None
 
 DEFAULT_BBOX = (88.15, 22.35, 88.65, 22.75)
 DEFAULT_ROAD_DATABASE = (
@@ -112,6 +115,11 @@ def import_osm_pbf(
     bbox: tuple[float, float, float, float] = DEFAULT_BBOX,
 ) -> dict[str, int]:
     """Extract public drivable OSM road segments in a bbox to a SQLite file."""
+    if osmium is None:
+        raise RuntimeError(
+            "OSM PBF import is unavailable because the native osmium module "
+            "is blocked by this environment."
+        )
     if not pbf_path.is_file():
         raise FileNotFoundError(f"OSM PBF file not found: {pbf_path}")
     min_lon, min_lat, max_lon, max_lat = bbox

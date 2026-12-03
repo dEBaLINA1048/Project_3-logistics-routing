@@ -75,5 +75,93 @@
     "status": "off_duty",
     "truck_id": null,
     "route_name": null
+  },
+  {
+    "id": "DRV-008",
+    "name": "Demo Driver 08",
+    "phone": "9000000108",
+    "licence_number": "WB-FIC-2026-008",
+    "experience_years": 4,
+    "rating": 4.3,
+    "status": "on_duty",
+    "truck_id": "TRK-009",
+    "route_name": "Dankuni-Howrah Delivery Route"
+  },
+  {
+    "id": "DRV-009",
+    "name": "Demo Driver 09",
+    "phone": "9000000109",
+    "licence_number": "WB-FIC-2026-009",
+    "experience_years": 7,
+    "rating": 4.4,
+    "status": "on_duty",
+    "truck_id": "TRK-010",
+    "route_name": "South Kolkata Local Route"
+  },
+  {
+    "id": "DRV-010",
+    "name": "Demo Driver 10",
+    "phone": "9000000110",
+    "licence_number": "WB-FIC-2026-010",
+    "experience_years": 3,
+    "rating": 4.2,
+    "status": "on_duty",
+    "truck_id": "TRK-011",
+    "route_name": "North Kolkata Delivery Route"
+  },
+  {
+    "id": "DRV-011",
+    "name": "Demo Driver 11",
+    "phone": "9000000111",
+    "licence_number": "WB-FIC-2026-011",
+    "experience_years": 8,
+    "rating": 4.6,
+    "status": "on_duty",
+    "truck_id": "TRK-012",
+    "route_name": "Kalyani Regional Route"
+  },
+  {
+    "id": "DRV-012",
+    "name": "Demo Driver 12",
+    "phone": "9000000112",
+    "licence_number": "WB-FIC-2026-012",
+    "experience_years": 6,
+    "rating": 4.5,
+    "status": "on_duty",
+    "truck_id": "TRK-013",
+    "route_name": "Uluberia Corridor Route"
+  },
+  {
+    "id": "DRV-013",
+    "name": "Demo Driver 13",
+    "phone": "9000000113",
+    "licence_number": "WB-FIC-2026-013",
+    "experience_years": 2,
+    "rating": 4.1,
+    "status": "off_duty",
+    "truck_id": null,
+    "route_name": null
+  },
+  {
+    "id": "DRV-014",
+    "name": "Demo Driver 14",
+    "phone": "9000000114",
+    "licence_number": "WB-FIC-2026-014",
+    "experience_years": 5,
+    "rating": 4.3,
+    "status": "off_duty",
+    "truck_id": null,
+    "route_name": null
+  },
+  {
+    "id": "DRV-015",
+    "name": "Demo Driver 15",
+    "phone": "9000000115",
+    "licence_number": "WB-FIC-2026-015",
+    "experience_years": 3,
+    "rating": 4.0,
+    "status": "off_duty",
+    "truck_id": null,
+    "route_name": null
   }
 ]

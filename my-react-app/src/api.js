@@ -2,12 +2,18 @@
 // a deployed build has no proxy, so set VITE_API_URL to the backend's public address when building.
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
 
-async function request(path, body) {
+// `body` makes it a POST unless `method` says otherwise (PATCH, DELETE); `signal` lets a newer request cancel this one.
+async function request(path, body, { method, signal } = {}) {
   let res;
   try {
-    res = await fetch(BASE + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
-  } catch {
-    throw new Error("offline");
+    res = await fetch(BASE + path, {
+      method: method ?? (body ? "POST" : "GET"),
+      signal,
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new Error("offline", { cause: e });
   }
   if (!res.ok) {
     let detail = "";
@@ -45,5 +51,26 @@ export const sendMessage = (driver_id, text) => request("/api/v1/messages", { dr
 export const markRead = (driver_id) => request("/api/v1/messages/read", { driver_id });
 export const setPlan = (driver_id, pref) => request("/api/v1/plans", { driver_id, pref });
 export const getTrips = () => request("/api/v1/trips");
+export const getTrucks = () => request("/api/v1/trucks");
 // One parcel handed over on a trip, with the route option driven and the CO₂ that parcel's share of the trip saved.
 export const deliverParcel = (trip_id, pref, co2_saved_kg) => request(`/api/v1/trips/${encodeURIComponent(trip_id)}/deliver`, { pref, co2_saved_kg });
+// Customer orders. The backend reserves the order id, resolves the address against its catalogue,
+// assigns an available driver and truck, and routes the order via its hubs.
+export const getOrders = () => request("/api/orders");
+export const suggestAddresses = (q, signal) => request(`/api/addresses?q=${encodeURIComponent(q)}&limit=8`, undefined, { signal });
+export const getHubs = () => request("/api/hubs");
+export async function placeOrder({ customer_name, mobile_number, address, priority }) {
+  const { order_id } = await request("/api/orders/generate", {});
+  try {
+    return await request("/api/orders", {
+      order_id, customer_name, mobile_number, priority,
+      customer_address: address.full_address,
+      address_id: address.id,
+    });
+  } catch (e) {
+    // Give the reserved id back so it isn't left dangling; the original error is what matters.
+    request(`/api/orders/${encodeURIComponent(order_id)}/reservation`, undefined, { method: "DELETE" }).catch(() => {});
+    throw e;
+  }
+}
+export const setOrderStatus = (order_id, order_status) => request(`/api/orders/${encodeURIComponent(order_id)}/status`, { order_status }, { method: "PATCH" });
