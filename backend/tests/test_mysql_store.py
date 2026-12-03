@@ -18,7 +18,7 @@ def test_sql_store_reads_seeded_fleet_records() -> None:
 
     _seed_empty_database(sessions)
 
-    assert store.mode == "postgres"
+    assert store.mode == "sqlite"  # an SQL store reports the database it really uses
     # Every fixture record is seeded (the counts follow the JSON files).
     for collection in ("drivers", "trucks", "trips"):
         with (DATA_DIRECTORY / f"{collection}.json").open(encoding="utf-8") as file:

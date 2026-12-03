@@ -53,7 +53,11 @@ class FleetStore:
 
     @property
     def mode(self) -> str:
-        return "postgres" if self._sessions is not None else "demo"
+        """demo, sqlite or postgres: which store is actually serving the data."""
+        if self._sessions is None:
+            return "demo"
+        bind = self._sessions.kw.get("bind")
+        return "sqlite" if bind is not None and bind.dialect.name == "sqlite" else "postgres"
 
     def list_records(self, collection: str) -> list[dict[str, Any]]:
         if collection not in COLLECTIONS:

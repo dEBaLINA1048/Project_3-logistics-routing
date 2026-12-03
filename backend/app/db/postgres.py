@@ -224,6 +224,15 @@ def sync_hubs_from_facilities(sessions: sessionmaker[Session]) -> None:
                     setattr(subhub, key, value)
 
 
+def normalise_database_url(url: str) -> str:
+    """Accept the URL forms hosts hand out (Render, Heroku, Neon: postgres://, postgresql://)."""
+    url = url.strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg2://" + url[len(prefix):]
+    return url
+
+
 def postgres_engine(settings: Settings, migration: bool = False) -> Engine:
     """Create a pooled PostgreSQL engine from the selected connection URL."""
     url = (
@@ -231,7 +240,9 @@ def postgres_engine(settings: Settings, migration: bool = False) -> Engine:
         if migration and settings.migration_database_url
         else settings.database_url
     )
-    if not url:
+    if url:
+        url = normalise_database_url(url)
+    else:
         url = URL.create(
             "postgresql+psycopg2",
             username=settings.postgres_user,
@@ -256,6 +267,10 @@ def connect_postgres(settings: Settings) -> tuple[FleetStore, Engine]:
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+        if settings.auto_migrate:
+            from app.db.migrate import migrate_order_management
+
+            migrate_order_management(engine, settings)
         required_tables = {
             "orders", "order_routes", "mother_hubs", "sub_hubs", "addresses"
         }
@@ -264,7 +279,8 @@ def connect_postgres(settings: Settings) -> tuple[FleetStore, Engine]:
             engine.dispose()
             raise RuntimeError(
                 "PostgreSQL schema is not migrated. Run "
-                "`python -m scripts.migrate_order_management` first."
+                "`python -m scripts.migrate_order_management` first, or set "
+                "DB_AUTO_MIGRATE=true to migrate at startup."
             )
     except SQLAlchemyError as error:
         engine.dispose()

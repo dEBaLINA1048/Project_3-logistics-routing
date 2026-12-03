@@ -85,6 +85,20 @@ on-duty driver with an idle truck, and saves the road route. A driver/truck is
 busy while one of its orders is ASSIGNED or IN_TRANSIT; marking the order
 DELIVERED or CANCELLED (`PATCH /api/orders/{id}/status`) frees them.
 
+## Deploying on Render with PostgreSQL
+
+1. Render dashboard: New > PostgreSQL. Create it in the same region as the backend service.
+2. Backend web service > Environment:
+   - `DATA_SOURCE=postgres`
+   - `DATABASE_URL` = the database's **Internal Database URL** (`postgres://...` is accepted as is)
+   - `DB_AUTO_MIGRATE=true` (the free plan has no shell, so the API migrates at startup;
+     Render's database user owns the database, so it may create tables)
+   - `POSTGRES_SEED_DEMO_DATA=true` (sample fleet, hubs and addresses on the first start only)
+   - `CORS_ORIGINS` = the deployed frontend's address
+3. Save and redeploy. `GET /health` should report `"dataset_status": "postgres"`.
+
+The migration never drops tables or deletes rows, so running it on every start is safe.
+
 ## Running without a PostgreSQL server
 
 Set `DATA_SOURCE=sqlite` in `backend/.env` to keep everything in

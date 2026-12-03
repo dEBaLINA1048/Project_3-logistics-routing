@@ -134,7 +134,7 @@ class HealthResponse(BaseModel):
     api_version: str
     server_status: Literal["ok"]
     ml_model_status: Literal["not integrated"]
-    dataset_status: Literal["demo", "postgres"]
+    dataset_status: Literal["demo", "sqlite", "postgres"]
 
 
 class RouteComparisonResponse(BaseModel):
