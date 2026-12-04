@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { MapContainer, TileLayer, Polyline, Marker, Tooltip, ZoomControl, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, Polyline, Marker, Tooltip, ZoomControl, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useT } from "../i18n";
@@ -28,6 +28,18 @@ function Frame({ points }) {
   return null;
 }
 
+function MapClickPicker({ onSelectLocation }) {
+  useMapEvents({
+    click(event) {
+      onSelectLocation?.({
+        latitude: event.latlng.lat,
+        longitude: event.latlng.lng,
+      });
+    },
+  });
+  return null;
+}
+
 // The stops of the route the backend chose for an order (its saved options carry the hub coordinates).
 const chosenStops = (o) => {
   const want = o.route_type === "STANDARD" ? "SHORTEST" : "FASTEST";
@@ -37,15 +49,21 @@ const chosenStops = (o) => {
 
 // While typing: every suggested address is a numbered pin, the highlighted one larger.
 // Once an address is picked: just that pin. With an `order`: its road route from the mother hub to the customer.
-export default function OrderMap({ suggestions = [], active = -1, onPick, picked, order }) {
+export default function OrderMap({ suggestions = [], active = -1, onPick, onSelectLocation, picked, order }) {
   const t = useT();
   const stops = useMemo(() => (order ? chosenStops(order) : []), [order]);
   const line = order?.route_coordinates ?? [];
+  const pickedHasCoordinates = picked
+    && Number.isFinite(picked.latitude)
+    && Number.isFinite(picked.longitude);
+  const mappedSuggestions = suggestions.filter(
+    (address) => Number.isFinite(address.latitude) && Number.isFinite(address.longitude),
+  );
 
   let points;
   if (order) points = line.length ? [line[0], line[line.length - 1], ...stops.map((s) => [s.latitude, s.longitude])] : [[order.customer_latitude, order.customer_longitude]];
-  else if (picked) points = [[picked.latitude, picked.longitude]];
-  else if (suggestions.length) points = suggestions.map((a) => [a.latitude, a.longitude]);
+  else if (pickedHasCoordinates) points = [[picked.latitude, picked.longitude]];
+  else if (mappedSuggestions.length) points = mappedSuggestions.map((a) => [a.latitude, a.longitude]);
   else points = [];
 
   return (
@@ -54,6 +72,7 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, picked
         <TileLayer url={TILES} attribution={ATTRIB} maxZoom={19} />
         <ZoomControl key={t.lang} position="bottomright" zoomInTitle={t("map.zoomIn")} zoomOutTitle={t("map.zoomOut")} />
         <Frame points={points} />
+        {onSelectLocation && <MapClickPicker onSelectLocation={onSelectLocation} />}
 
         {order ? (<>
           {line.length > 1 && <>
@@ -67,12 +86,12 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, picked
             </Marker>
           ))}
           {!stops.length && <Marker position={[order.customer_latitude, order.customer_longitude]} icon={pin("mk-drop", "◆", 28)} />}
-        </>) : picked ? (
+        </>) : pickedHasCoordinates ? (
           <Marker position={[picked.latitude, picked.longitude]} icon={pin("mk-drop", "◆", 30)}>
             <Tooltip permanent direction="top" offset={[0, -14]}>{t.d(picked.name)}</Tooltip>
           </Marker>
-        ) : suggestions.map((a, i) => (
-          <Marker key={a.id} position={[a.latitude, a.longitude]} zIndexOffset={i === active ? 1000 : 0}
+        ) : mappedSuggestions.map((a, i) => (
+          <Marker key={a.id ?? a.full_address ?? i} position={[a.latitude, a.longitude]} zIndexOffset={i === active ? 1000 : 0}
             icon={pin(`mk-stop ${i === active ? "prio" : ""}`, String(i + 1), i === active ? 30 : 24)}
             eventHandlers={{ click: () => onPick?.(a) }}>
             <Tooltip permanent={i === active} direction="top" offset={[0, -12]}>{t.d(a.name)}</Tooltip>
@@ -81,7 +100,8 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, picked
       </MapContainer>
       <div className="map-legend">
         {order ? <span><i className="sw" style={{ background: "#25397A" }} /><b>{order.order_id}</b> · {t("km", { n: order.route_distance_km.toFixed(1) })} · {t("min", { n: Math.round(order.estimated_travel_time_minutes) })}</span>
-          : picked ? <span><b>{t("ord.selected")}</b> · {t.d(picked.full_address)}</span>
+          : pickedHasCoordinates ? <span><b>{t("ord.selected")}</b> · {t.d(picked.full_address)}</span>
+          : picked ? <span>{t("map.pinHint")}</span>
           : suggestions.length ? <span>{t("map.suggest", { n: suggestions.length })}</span>
           : <span>{t("map.typeHint")}</span>}
       </div>

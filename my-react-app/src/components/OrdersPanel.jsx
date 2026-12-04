@@ -21,10 +21,11 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
   const t = useT();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState(null); // the catalogue address picked from the suggestions
+  const [address, setAddress] = useState(null); // a catalogue result or free-form address
   const [priority, setPriority] = useState("NORMAL");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [addressDraft, setAddressDraft] = useState("");
   const [suggest, setSuggest] = useState(NO_SUGGEST);
   const [shown, setShown] = useState(null); // order id drawn on the map
   const [fresh, setFresh] = useState(null); // order id just created, highlighted
@@ -36,13 +37,35 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
   const ready = name.trim() && phoneOk && address && !busy;
   const typing = !address && suggest.list.length > 0; // suggestions take over the map while typing (even once the dropdown closes)
   const mapOrder = typing ? null : orders.find((o) => o.order_id === shown);
+  const canPinOnMap = !mapOrder && !(
+    address && Number.isFinite(address.latitude) && Number.isFinite(address.longitude)
+  );
+
+  const pinAddressOnMap = ({ latitude, longitude }) => {
+    const full_address = (address?.full_address || addressDraft).trim();
+    if (full_address.length < 3) {
+      setError(t("ord.pinAddressFirst"));
+      return;
+    }
+    setError(null);
+    setAddress({
+      id: null,
+      source: "map_pin",
+      name: full_address,
+      full_address,
+      latitude,
+      longitude,
+    });
+    setSuggest(NO_SUGGEST);
+    setShown(null);
+  };
 
   const submit = (e) => {
     e.preventDefault();
     if (!ready) return;
     setBusy(true); setError(null);
     place({ customer_name: name.trim(), mobile_number: digits(phone), address, priority }).then((o) => {
-      setFresh(o.order_id); setShown(o.order_id);
+      setFresh(o.order_id); setShown(o.order_id); setAddressDraft("");
       setName(""); setPhone(""); setAddress(null); setPriority("NORMAL"); setFormKey((k) => k + 1); setSuggest(NO_SUGGEST);
     }, (err) => setError(err.message === "offline" ? t("load.offline") : err.message)).finally(() => setBusy(false));
   };
@@ -63,7 +86,7 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder={t("auth.phonePh")} maxLength={14} autoComplete="off" required aria-invalid={phone && !phoneOk ? true : undefined} />
             {phone && !phoneOk && <small className="err">{t("ord.badPhone")}</small>}
           </label>
-          <AddressBox key={formKey} value={address} onPick={(a) => { setAddress(a); setShown(null); }} {...{ suggest, setSuggest }} />
+          <AddressBox key={formKey} value={address} onPick={(a) => { setAddress(a); setShown(null); }} onDraftChange={setAddressDraft} {...{ suggest, setSuggest }} />
           <div className="field"><span>{t("ord.priority")}</span>
             <div className="chips filter" role="radiogroup" aria-label={t("ord.priority")}>
               {PRIORITIES.map((p) => <button key={p} type="button" role="radio" aria-checked={priority === p} className={priority === p ? "on" : ""} onClick={() => setPriority(p)}>{t(`prio.${p}`)}</button>)}
@@ -76,7 +99,8 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
           {error && <p className="api-note" role="alert">{error}</p>}
         </form>
         <OrderMap suggestions={typing ? suggest.list : []} active={suggest.active} picked={address} order={mapOrder}
-          onPick={(a) => { setAddress(a); setShown(null); setSuggest(NO_SUGGEST); }} />
+          onPick={(a) => { setAddress(a); setShown(null); setSuggest(NO_SUGGEST); }}
+          onSelectLocation={canPinOnMap ? pinAddressOnMap : undefined} />
       </div>
     </div>
 
@@ -94,34 +118,50 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
   </div>);
 }
 
-// Zomato/Swiggy-style address box: type part of an address ("Par…") and pick a full catalogue address.
+// Catalogue suggestions remain convenient, but a free-form address can also be geocoded on submission.
 // The suggestion list lives in the parent so the map can show the same addresses.
-const NO_SUGGEST = { list: [], active: -1, open: false, state: "idle" }; // state: idle | loading | done | error
+const NO_SUGGEST = { list: [], active: -1, open: false, state: "idle", error: "" }; // state: idle | loading | done | error
 
-function AddressBox({ value, onPick, suggest, setSuggest }) {
+function AddressBox({ value, onPick, onDraftChange, suggest, setSuggest }) {
   const t = useT();
   const id = useId();
   const [text, setText] = useState("");
   const timer = useRef(null);
   const ctl = useRef(null);
-  const { list, active, open, state } = suggest;
+  const { list, active, open, state, error } = suggest;
   useEffect(() => () => { clearTimeout(timer.current); ctl.current?.abort(); }, []);
 
-  // Ask the backend after a short pause in typing; a newer keystroke cancels the older request.
+  // Search after a pause in typing; a newer keystroke cancels the older request.
   const lookup = (raw) => {
     const q = raw.trim();
     clearTimeout(timer.current); ctl.current?.abort();
     if (!q) { setSuggest({ ...NO_SUGGEST, open: true }); return; }
-    setSuggest((x) => ({ ...x, open: true, state: "loading" }));
+    setSuggest((x) => ({ ...x, open: true, state: "loading", error: "" }));
     const c = (ctl.current = new AbortController());
     timer.current = setTimeout(() => suggestAddresses(q, c.signal).then(
-      (r) => setSuggest((x) => ({ ...x, list: r, active: r.length ? 0 : -1, state: "done" })),
-      (e) => e.name !== "AbortError" && setSuggest((x) => ({ ...x, list: [], active: -1, state: "error" })),
-    ), 150);
+      (r) => setSuggest((x) => ({ ...x, list: r, active: r.length ? 0 : -1, state: "done", error: "" })),
+      (e) => e.name !== "AbortError" && setSuggest((x) => ({ ...x, list: [], active: -1, state: "error", error: e.message })),
+    ), 400);
   };
-  const pick = (a) => { onPick(a); setText(a.full_address); setSuggest(NO_SUGGEST); };
+  const pick = (a) => {
+    onPick(a);
+    setText(a.full_address);
+    onDraftChange(a.full_address);
+    setSuggest(NO_SUGGEST);
+  };
+  const selectTypedAddress = () => {
+    const full_address = text.trim();
+    if (!full_address) return;
+    pick({ id: null, name: full_address, full_address, latitude: null, longitude: null });
+  };
   const onKey = (e) => {
-    if (!open || !list.length) return;
+    if (!open) return;
+    if (e.key === "Enter" && !list.length && text.trim().length >= 3 && (state === "done" || state === "error")) {
+      e.preventDefault();
+      selectTypedAddress();
+      return;
+    }
+    if (!list.length) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setSuggest((x) => ({ ...x, active: (x.active + 1) % list.length })); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSuggest((x) => ({ ...x, active: (x.active - 1 + list.length) % list.length })); }
     else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(list[active]); }
@@ -141,26 +181,33 @@ function AddressBox({ value, onPick, suggest, setSuggest }) {
         <input role="combobox" aria-labelledby={`${id}-l`} aria-expanded={open && list.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
           value={shown} placeholder={t("ord.addressPh")} autoComplete="off"
-          onChange={(e) => { if (value) onPick(null); setText(e.target.value); lookup(e.target.value); }}
+          onChange={(e) => { if (value) onPick(null); setText(e.target.value); onDraftChange(e.target.value); lookup(e.target.value); }}
           onFocus={() => !value && text.trim() && setSuggest((x) => ({ ...x, open: true }))}
           onBlur={() => setTimeout(() => setSuggest((x) => ({ ...x, open: false })), 150)} onKeyDown={onKey} />
         {state === "loading" && <LoaderCircle size={15} className="spin" aria-hidden="true" />}
-        {shown && <button type="button" className="icon-btn sm" aria-label={t("clear")} onClick={() => { onPick(null); setText(""); lookup(""); }}><X size={14} /></button>}
+        {shown && <button type="button" className="icon-btn sm" aria-label={t("clear")} onClick={() => { onPick(null); setText(""); onDraftChange(""); lookup(""); }}><X size={14} /></button>}
       </div>
       {open && !value && text.trim() && (
         <ul className="addr-list" id={`${id}-list`} role="listbox">
           {list.map((a, i) => (
-            <li key={a.id} id={`${id}-${i}`} role="option" aria-selected={i === active} className={i === active ? "on" : ""}
+            <li key={a.id ?? a.full_address} id={`${id}-${i}`} role="option" aria-selected={i === active} className={i === active ? "on" : ""}
               onMouseDown={(e) => { e.preventDefault(); pick(a); }} onMouseEnter={() => setSuggest((x) => ({ ...x, active: i }))}>
               <span className="addr-no">{i + 1}</span>
               <span><b>{hl(a.name)}</b><small>{t.d(a.full_address)}</small></span>
             </li>
           ))}
-          {state === "done" && !list.length && <li className="addr-none">{t("ord.noSuggest", { q: text.trim() })}</li>}
-          {state === "error" && <li className="addr-none">{t("load.offline")}</li>}
+          {list.some((a) => a.source === "openstreetmap") && <li className="osm-attribution" translate="no">© OpenStreetMap contributors · Photon</li>}
+          {(state === "done" || state === "error") && text.trim().length >= 3 && <li className="addr-none">
+            <button type="button" className="addr-use" onMouseDown={(e) => e.preventDefault()} onClick={selectTypedAddress}>
+              <MapPin size={14} />{t("ord.useTyped", { q: text.trim() })}
+            </button>
+          </li>}
+          {state === "error" && <li className="addr-none">{error || t("ord.searchUnavailable")}</li>}
         </ul>
       )}
-      {value ? <small className="ok"><CircleCheck size={12} /> {t.d(value.locality)} · {t.d(value.district)} · {value.pincode}</small>
+      {value && Number.isFinite(value.latitude) && Number.isFinite(value.longitude)
+        ? <small className="ok"><CircleCheck size={12} />{value.source === "map_pin" ? t("ord.pinHint") : [value.locality, value.district, value.pincode].filter(Boolean).map(t.d).join(" · ") || t("ord.geocodeHint")}</small>
+        : value ? <small className="ok"><CircleCheck size={12} />{t("ord.geocodeHint")}</small>
         : text.trim() && <small>{t("ord.pickHint")}</small>}
     </div>
   );
