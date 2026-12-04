@@ -14,7 +14,9 @@ try:
 except ImportError:
     osmium = None
 
-DEFAULT_BBOX = (88.15, 22.35, 88.65, 22.75)
+# Default import area: all of West Bengal (plus a small margin), so every demo hub
+# and customer in the state routes locally. A smaller area can still be passed with --bbox.
+DEFAULT_BBOX = (85.7, 21.4, 89.95, 27.4)
 DEFAULT_ROAD_DATABASE = (
     Path(__file__).resolve().parents[2] / "data" / "road_network.sqlite"
 )
@@ -391,9 +393,15 @@ def find_osm_route(
     }
 
 
-def _snap_database_node(
-    connection: sqlite3.Connection, latitude: float, longitude: float
-) -> tuple[int, float]:
+def _snap_database_nodes(
+    connection: sqlite3.Connection, latitude: float, longitude: float, limit: int = 32
+) -> list[tuple[int, float]]:
+    """Nearest road nodes within 2 km, closest first.
+
+    Several candidates are returned because the nearest nodes can sit on tiny
+    isolated fragments (a parking aisle or service loop); the search tries
+    every candidate and uses the ones that actually connect to the network.
+    """
     latitude_radius = 2 / 110.574
     longitude_radius = 2 / (
         111.320 * max(math.cos(math.radians(latitude)), 0.01)
@@ -412,7 +420,7 @@ def _snap_database_node(
             longitude + longitude_radius,
         ),
     )
-    nearest = min(
+    ranked = sorted(
         (
             (
                 node_id,
@@ -421,17 +429,14 @@ def _snap_database_node(
             for node_id, node_lat, node_lon in candidates
         ),
         key=lambda item: item[1],
-        default=None,
     )
-    if nearest is None or nearest[1] > 2:
-        distance = "more than 2"
-        if nearest is not None:
-            distance = f"{nearest[1]:.2f}"
+    ranked = [(node_id, km) for node_id, km in ranked if km <= 2][:limit]
+    if not ranked:
         raise ValueError(
-            f"Nearest mapped road is {distance} km away; "
+            "Nearest mapped road is more than 2 km away; "
             "choose a point closer to the imported road network."
         )
-    return nearest
+    return ranked
 
 
 def find_osm_route_in_database(
@@ -441,8 +446,10 @@ def find_osm_route_in_database(
     destination_latitude: float,
     destination_longitude: float,
     preference: str,
+    penalties: dict[tuple[int, int], float] | None = None,
+    _graph_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Find a route without loading the complete PBF graph into memory."""
+    """Find a route over a small in-memory slice of the imported graph."""
     if preference not in {"shortest", "fastest"}:
         raise ValueError("OSM route preference must be 'shortest' or 'fastest'.")
     if not database_path.is_file():
@@ -450,86 +457,221 @@ def find_osm_route_in_database(
             f"Road graph is not imported yet: {database_path}. "
             "Run scripts.import_osm_pbf."
         )
+    penalties = penalties or {}
 
     with sqlite3.connect(database_path) as connection:
-        source, source_snap_km = _snap_database_node(
+        source_candidates = _snap_database_nodes(
             connection, source_latitude, source_longitude
         )
-        destination, destination_snap_km = _snap_database_node(
+        destination_candidates = _snap_database_nodes(
             connection, destination_latitude, destination_longitude
         )
+        if preference == "fastest":
+            # Admissible A* bound: no public road in the region allows more
+            # than 130 km/h, so the heuristic never overestimates. A
+            # MAX(speed_kph) query would scan ~18 million rows per search.
+            max_speed = 130.0
+        else:
+            max_speed = 1.0
+
+        # Snap to the nearest nodes on each side, nearest first. If the
+        # nearest pair cannot connect (a parking aisle or service loop can be
+        # an isolated fragment), progressively farther candidates are tried.
+        candidate_pairs = sorted(
+            (
+                (source_km + destination_km, source, source_km, destination, destination_km)
+                for source, source_km in source_candidates
+                for destination, destination_km in destination_candidates
+                if source != destination
+            ),
+        )
+        if not candidate_pairs and source_candidates and destination_candidates:
+            source, source_snap_km = source_candidates[0]
+            destination, destination_snap_km = destination_candidates[0]
+            if source == destination:
+                candidate_pairs = [
+                    (0.0, source, source_snap_km, destination, destination_snap_km)
+                ]
+
+        # Load the roads around the trip into memory once, then search there.
+        # The full West Bengal graph has ~18 million directed edges, so
+        # per-node database lookups take tens of seconds per search; a bounded
+        # slice loads in about a second and the search itself is instant. A
+        # wider slice is tried when the first cannot connect, and the final
+        # fallback streams from the database so no route is ever missed.
         node_coordinates: dict[int, tuple[float, float]] = {}
-        for node_id in (source, destination):
+        for node_id in [n for n, _ in source_candidates] + [
+            n for n, _ in destination_candidates
+        ]:
             node_coordinates[node_id] = connection.execute(
                 "SELECT latitude, longitude FROM road_nodes WHERE node_id = ?",
                 (node_id,),
             ).fetchone()
-        if preference == "fastest":
-            max_speed = connection.execute(
-                "SELECT MAX(speed_kph) FROM road_edges"
-            ).fetchone()[0]
-            max_speed = max(float(max_speed or 1), 1)
-        else:
-            max_speed = 1.0
+        candidate_lats = [c[0] for c in node_coordinates.values()]
+        candidate_lons = [c[1] for c in node_coordinates.values()]
+        span = max(
+            max(candidate_lats) - min(candidate_lats),
+            max(candidate_lons) - min(candidate_lons),
+        )
+        pads = [max(0.05, span * 0.3), max(0.6, span * 2.5)]
 
-        def heuristic(node_id: int) -> float:
-            coordinates = node_coordinates[node_id]
-            destination_coordinates = node_coordinates[destination]
-            straight_line_km = _haversine_km(
-                coordinates[0],
-                coordinates[1],
-                destination_coordinates[0],
-                destination_coordinates[1],
+        def load_subgraph(pad: float) -> dict[str, Any] | None:
+            adjacency: dict[int, list[tuple[int, float, float]]] = {}
+            coordinates: dict[int, tuple[float, float]] = {}
+            rows = 0
+            for (
+                src, tgt, length_km, speed_kph, slat, slon, tlat, tlon
+            ) in connection.execute(
+                """
+                SELECT e.source_node, e.target_node, e.length_km, e.speed_kph,
+                       s.latitude, s.longitude, t.latitude, t.longitude
+                FROM road_nodes AS s
+                CROSS JOIN road_edges AS e ON e.source_node = s.node_id
+                CROSS JOIN road_nodes AS t ON t.node_id = e.target_node
+                WHERE s.latitude BETWEEN ? AND ? AND s.longitude BETWEEN ? AND ?
+                """,
+                (
+                    min(candidate_lats) - pad,
+                    max(candidate_lats) + pad,
+                    min(candidate_lons) - pad,
+                    max(candidate_lons) + pad,
+                ),
+            ):
+                adjacency.setdefault(src, []).append((tgt, length_km, speed_kph))
+                coordinates[src] = (slat, slon)
+                coordinates[tgt] = (tlat, tlon)
+                rows += 1
+                if rows > 4_000_000:
+                    return None
+            return {"pad": pad, "adjacency": adjacency, "coordinates": coordinates}
+
+        def astar(
+            neighbours: Any,
+            coordinates: dict[int, tuple[float, float]],
+            try_source: int,
+            try_destination: int,
+        ) -> tuple[dict[int, tuple[int, float, float]] | None, dict[int, float]]:
+            destination_coordinates = coordinates[try_destination]
+
+            def heuristic(node_id: int) -> float:
+                coordinates_ = coordinates[node_id]
+                straight_line_km = _haversine_km(
+                    coordinates_[0],
+                    coordinates_[1],
+                    destination_coordinates[0],
+                    destination_coordinates[1],
+                )
+                if preference == "fastest":
+                    return straight_line_km / max_speed
+                return straight_line_km
+
+            frontier: list[tuple[float, float, int]] = [
+                (heuristic(try_source), 0.0, try_source)
+            ]
+            best_cost = {try_source: 0.0}
+            previous: dict[int, tuple[int, float, float]] = {}
+            while frontier:
+                _, cost, current = heapq.heappop(frontier)
+                if cost != best_cost.get(current):
+                    continue
+                if current == try_destination:
+                    return previous, best_cost
+                for neighbor, length_km, speed_kph in neighbours(current):
+                    if neighbor not in coordinates:
+                        continue
+                    edge_cost = (
+                        length_km / speed_kph
+                        if preference == "fastest"
+                        else length_km
+                    )
+                    edge_cost *= penalties.get((current, neighbor), 1.0)
+                    candidate_cost = cost + edge_cost
+                    if candidate_cost >= best_cost.get(neighbor, math.inf):
+                        continue
+                    best_cost[neighbor] = candidate_cost
+                    previous[neighbor] = (current, length_km, speed_kph)
+                    heapq.heappush(
+                        frontier,
+                        (
+                            candidate_cost + heuristic(neighbor),
+                            candidate_cost,
+                            neighbor,
+                        ),
+                    )
+            return None, best_cost
+
+        def search_pairs(
+            neighbours: Any, coordinates: dict[int, tuple[float, float]]
+        ) -> tuple[int, float, int, float, dict[int, tuple[int, float, float]]] | None:
+            # Nodes reachable from a source that already failed; a destination
+            # outside that set can never be reached from it, so skip those pairs.
+            exhausted_sources: dict[int, set[int]] = {}
+            for _, try_source, try_source_km, try_destination, try_destination_km in candidate_pairs:
+                if (
+                    try_source in exhausted_sources
+                    and try_destination not in exhausted_sources[try_source]
+                ):
+                    continue
+                if try_source not in coordinates or try_destination not in coordinates:
+                    continue
+                previous, best_cost = astar(
+                    neighbours, coordinates, try_source, try_destination
+                )
+                if previous is None:
+                    exhausted_sources[try_source] = set(best_cost)
+                    continue
+                return (
+                    try_source,
+                    try_source_km,
+                    try_destination,
+                    try_destination_km,
+                    previous,
+                )
+            return None
+
+        graph = _graph_cache if _graph_cache is not None else {}
+        found: tuple[int, float, int, float, dict[int, tuple[int, float, float]]] | None = None
+        found_coordinates: dict[int, tuple[float, float]] = node_coordinates
+        for pad in pads:
+            if graph.get("pad") != pad:
+                loaded = load_subgraph(pad)
+                if loaded is None:
+                    continue
+                graph.clear()
+                graph.update(loaded)
+            found = search_pairs(
+                lambda current: graph["adjacency"].get(current, ()),
+                graph["coordinates"],
             )
-            if preference == "fastest":
-                return straight_line_km / max_speed
-            return straight_line_km
-
-        frontier: list[tuple[float, float, int]] = [
-            (heuristic(source), 0.0, source)
-        ]
-        best_cost = {source: 0.0}
-        previous: dict[int, tuple[int, float, float]] = {}
-        adjacency_sql = f"""
-            SELECT e.target_node, e.length_km, e.speed_kph,
-                   n.latitude, n.longitude
-            FROM road_edges AS e
-            JOIN road_nodes AS n ON n.node_id = e.target_node
-            WHERE e.source_node = ?
-        """
-
-        while frontier:
-            _, cost, current = heapq.heappop(frontier)
-            if cost != best_cost.get(current):
-                continue
-            if current == destination:
+            if found:
+                found_coordinates = graph["coordinates"]
                 break
 
-            for neighbor, length_km, speed_kph, latitude, longitude in (
-                connection.execute(adjacency_sql, (current,))
-            ):
-                node_coordinates[neighbor] = (latitude, longitude)
-                edge_cost = (
-                    length_km / speed_kph
-                    if preference == "fastest"
-                    else length_km
-                )
-                candidate_cost = cost + edge_cost
-                if candidate_cost >= best_cost.get(neighbor, math.inf):
-                    continue
-                best_cost[neighbor] = candidate_cost
-                previous[neighbor] = (current, length_km, speed_kph)
-                heapq.heappush(
-                    frontier,
-                    (
-                        candidate_cost + heuristic(neighbor),
-                        candidate_cost,
-                        neighbor,
-                    ),
-                )
-        else:
+        if found is None:
+            # Final fallback: stream the full graph from the database.
+            adjacency_sql = """
+                SELECT e.target_node, e.length_km, e.speed_kph,
+                       n.latitude, n.longitude
+                FROM road_edges AS e
+                JOIN road_nodes AS n ON n.node_id = e.target_node
+                WHERE e.source_node = ?
+            """
+
+            def streaming_neighbours(current: int):
+                rows = []
+                for neighbor, length_km, speed_kph, latitude, longitude in (
+                    connection.execute(adjacency_sql, (current,))
+                ):
+                    node_coordinates[neighbor] = (latitude, longitude)
+                    rows.append((neighbor, length_km, speed_kph))
+                return rows
+
+            found = search_pairs(streaming_neighbours, node_coordinates)
+
+        if found is None:
             raise ValueError("No directed road route exists between these coordinates.")
 
+        source, source_snap_km, destination, destination_snap_km, previous = found
         path_nodes = [destination]
         path_edges: list[tuple[float, float]] = []
         while path_nodes[-1] != source:
@@ -538,7 +680,11 @@ def find_osm_route_in_database(
             path_nodes.append(parent)
         path_nodes.reverse()
         path_edges.reverse()
-        geometry = [node_coordinates[node] for node in path_nodes]
+
+        geometry = [
+            found_coordinates.get(node) or node_coordinates[node]
+            for node in path_nodes
+        ]
 
     return {
         "preference": preference,
@@ -551,4 +697,61 @@ def find_osm_route_in_database(
             length / speed * 60 for length, speed in path_edges
         ),
         "geometry": geometry,
+        "node_path": path_nodes,
     }
+
+
+def _route_shared_fraction(route: dict[str, Any], other: dict[str, Any]) -> float:
+    """How much of `route`'s distance lies on the same directed edges as `other`."""
+    edges = set(zip(route["node_path"], route["node_path"][1:]))
+    other_edges = set(zip(other["node_path"], other["node_path"][1:]))
+    if not edges or not other_edges:
+        return 0.0
+    return len(edges & other_edges) / len(edges)
+
+
+def find_osm_alternative_routes_in_database(
+    database_path: Path,
+    source_latitude: float,
+    source_longitude: float,
+    destination_latitude: float,
+    destination_longitude: float,
+    count: int = 3,
+    max_shared_fraction: float = 0.75,
+) -> list[dict[str, Any]]:
+    """Up to `count` genuinely different road routes, fastest first.
+
+    After each route is found, its edges (both directions) are made 4x slower
+    and the search repeats, so the next answer must use different roads where
+    they exist. A candidate that still shares most of its directed edges with
+    an accepted route is rejected; when nothing new is found the search stops,
+    so a trip with only one possible road honestly returns one route.
+    """
+    if count < 1:
+        raise ValueError("Alternative route count must be at least one.")
+    penalties: dict[tuple[int, int], float] = {}
+    routes: list[dict[str, Any]] = []
+    graph_cache: dict[str, Any] = {}  # the loaded road slice is shared by every try
+    for _ in range(count * 3):  # bounded extra tries for rejected look-alikes
+        route = find_osm_route_in_database(
+            database_path,
+            source_latitude,
+            source_longitude,
+            destination_latitude,
+            destination_longitude,
+            "fastest",
+            penalties,
+            graph_cache,
+        )
+        if routes and any(
+            _route_shared_fraction(route, kept) >= max_shared_fraction
+            for kept in routes
+        ):
+            break  # no genuinely different road left
+        routes.append(route)
+        if len(routes) >= count:
+            break
+        for first, second in zip(route["node_path"], route["node_path"][1:]):
+            penalties[(first, second)] = penalties.get((first, second), 1.0) * 4
+            penalties[(second, first)] = penalties.get((second, first), 1.0) * 4
+    return routes

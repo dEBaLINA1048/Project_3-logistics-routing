@@ -1,6 +1,7 @@
 """PostgreSQL-backed customer order generation, assignment, and routing."""
 
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -22,6 +23,7 @@ from app.db.models import (
 )
 from app.repositories.store import FleetStore
 from app.services.address_catalog import AddressNotFoundError, resolve_address
+from app.services.pricing import price_quote
 from app.services.geocoding import (
     AddressGeocodingError,
     GeocoderUnavailableError,
@@ -37,7 +39,11 @@ from app.services.order_trips import (
 from app.schemas.orders import (
     GeneratedOrderId,
     HubResponse,
+    DirectionStep,
     OrderCreate,
+    OrderDirectionsResponse,
+    OrderQuoteRequest,
+    OrderQuoteResponse,
     OrderResponse,
     OrderRouteResponse,
     OrderStatusUpdate,
@@ -45,6 +51,7 @@ from app.schemas.orders import (
 from app.services.order_routing import (
     RoadRouteUnavailableError,
     haversine_km,
+    road_directions,
     road_route,
     road_routes,
 )
@@ -108,12 +115,48 @@ def _join_geometry(legs: list[dict[str, Any]]) -> list[list[float]]:
     return geometry
 
 
+_GENERIC_HUB_WORDS = {
+    "mother", "hub", "sub", "mega", "regional", "north", "south", "bengal",
+    "town", "station", "route", "delivery", "local", "corridor",
+}
+
+
+def _hub_terms(*names: str | None) -> set[str]:
+    """Place words of hub names, e.g. 'Dankuni Mother Hub' -> {'dankuni'}."""
+    return {
+        word
+        for name in names
+        for word in re.findall(r"[a-z]{4,}", (name or "").casefold())
+        if word not in _GENERIC_HUB_WORDS
+    }
+
+
+def _no_fleet_message(mother: MotherHubRecord) -> str:
+    return (
+        f"No truck is available at {mother.name}: it has no on-duty driver with an idle "
+        "truck right now. Orders are only served from the assigned hub's own fleet."
+    )
+
+
+def _route_match_score(
+    driver: DriverRecord, mother_terms: set[str], sub_terms: set[str]
+) -> int:
+    route = (driver.route_name or "").casefold()
+    return 2 * sum(term in route for term in mother_terms) + sum(
+        term in route for term in sub_terms
+    )
+
+
 def _available_driver_and_truck(
-    session: Session, *, lock: bool = False
+    session: Session,
+    *,
+    lock: bool = False,
+    mother: MotherHubRecord | None = None,
+    subhub: SubHubRecord | None = None,
 ) -> tuple[DriverRecord, TruckRecord] | None:
     driver_statement = (
         select(DriverRecord)
-        .where(DriverRecord.status == "on_duty")
+        .where(DriverRecord.status == "on_duty", DriverRecord.is_removed.is_(False))
         .order_by(
             DriverRecord.rating.desc(),
             DriverRecord.experience_years.desc(),
@@ -122,9 +165,18 @@ def _available_driver_and_truck(
     )
     truck_statement = (
         select(TruckRecord)
-        .where(TruckRecord.status == "idle")
+        .where(TruckRecord.status == "idle", TruckRecord.is_removed.is_(False))
         .order_by(TruckRecord.id)
     )
+    if mother is not None:
+        # Only the assigned Mother Hub's own fleet may serve the order.
+        hub_facility_id = mother.source_facility_id
+        driver_statement = driver_statement.where(
+            DriverRecord.home_hub_id == hub_facility_id
+        )
+        truck_statement = truck_statement.where(
+            TruckRecord.home_hub_id == hub_facility_id
+        )
     if lock:
         driver_statement = driver_statement.with_for_update(skip_locked=True)
         truck_statement = truck_statement.with_for_update(skip_locked=True)
@@ -133,6 +185,14 @@ def _available_driver_and_truck(
     trucks = session.scalars(truck_statement).all()
     if not drivers or not trucks:
         return None
+    if mother is not None:
+        # Within the hub's fleet, prefer a driver whose route is around the order's sub-hub;
+        # otherwise keep the rating/experience order.
+        mother_terms = _hub_terms(mother.name)
+        sub_terms = _hub_terms(subhub.name if subhub else None)
+        drivers.sort(
+            key=lambda driver: -_route_match_score(driver, mother_terms, sub_terms)
+        )
 
     active_order_driver_ids = set(
         session.scalars(
@@ -170,14 +230,14 @@ def _available_driver_and_truck(
             or driver.id in active_trip_driver_ids
         ):
             continue
+        # A driver only goes out in the truck paired with them; a truck with no driver is never used.
         truck = next(
             (
                 truck
                 for truck in trucks
                 if truck.id not in active_order_truck_ids
                 and truck.id not in active_trip_truck_ids
-                and truck.driver_id in (None, driver.id)
-                and driver.truck_id in (None, truck.id)
+                and truck.driver_id == driver.id
             ),
             None,
         )
@@ -297,6 +357,9 @@ def _order_response(session: Session, order: OrderRecord) -> OrderResponse:
         estimated_travel_time_minutes=order.estimated_travel_time_minutes,
         route_coordinates=order.route_coordinates,
         route_options=saved_route.route_options if saved_route else [],
+        delivery_charge=order.delivery_charge,
+        priority_fee=order.priority_fee,
+        total_charge=order.total_charge,
         order_status=order.order_status,
         trip_id=trip.id if trip else None,
         created_at=order.created_at,
@@ -337,6 +400,187 @@ def cancel_order_reservation(order_id: str, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/orders/quote", response_model=OrderQuoteResponse)
+def quote_order(body: OrderQuoteRequest, request: Request) -> OrderQuoteResponse:
+    """Quote the delivery price for a located address; nothing is created."""
+    sessions = _sessions(request)
+    address = _resolve_order_address(request, body)
+    customer = (address["latitude"], address["longitude"])
+    customer_address = address.get("full_address", body.customer_address)
+    with sessions() as session:
+        mother, _, subhub, route_legs, _ = _plan_route(
+            session, customer, customer_address, body.priority, require_fleet=False
+        )
+    distance_km = sum(leg["distance_km"] for leg in route_legs)
+    duration_minutes = sum(
+        leg["posted_speed_travel_time_minutes"] for leg in route_legs
+    )
+    return OrderQuoteResponse(
+        mother_hub_name=mother.name,
+        subhub_name=subhub.name if subhub else None,
+        route_distance_km=distance_km,
+        estimated_travel_time_minutes=duration_minutes,
+        **price_quote(distance_km, body.priority),
+    )
+
+
+def _resolve_order_address(request: Request, body: Any) -> dict[str, Any]:
+    """Resolve the order address the same way for quotes and order placement."""
+    try:
+        address_records = request.app.state.fleet_store.list_records("addresses")
+        if body.address_id:
+            address = resolve_address(
+                address_records, body.customer_address, body.address_id
+            )
+        elif body.osm_latitude is not None and body.osm_longitude is not None:
+            address = resolve_openstreetmap_coordinates(
+                body.customer_address,
+                body.osm_latitude,
+                body.osm_longitude,
+                body.osm_location_method or "suggestion",
+            )
+        else:
+            try:
+                address = resolve_address(address_records, body.customer_address)
+            except AddressNotFoundError:
+                address = (
+                    resolve_customer_address(
+                        body.customer_address, landmark=body.landmark
+                    )
+                    if body.landmark
+                    else resolve_customer_address(body.customer_address)
+                )
+    except AddressNotFoundError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except AddressGeocodingError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except GeocoderUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return address
+
+
+def _plan_route(
+    session: Session,
+    customer: tuple[float, float],
+    customer_address: str,
+    priority: str,
+    require_fleet: bool,
+) -> tuple[
+    MotherHubRecord,
+    float,
+    SubHubRecord | None,
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    """Pick the mother hub and compute the road legs for an order or a quote."""
+    mothers = session.scalars(
+        select(MotherHubRecord)
+        .where(MotherHubRecord.is_active.is_(True))
+        .order_by(MotherHubRecord.id)
+    ).all()
+    if not mothers:
+        raise HTTPException(
+            status_code=409, detail="No active Mother Hub is configured."
+        )
+
+    mother, mother_distance_km = min(
+        (
+            (hub, haversine_km((hub.latitude, hub.longitude), customer))
+            for hub in mothers
+        ),
+        key=lambda candidate: candidate[1],
+    )
+    if require_fleet and _available_driver_and_truck(session, mother=mother) is None:
+        raise HTTPException(status_code=409, detail=_no_fleet_message(mother))
+    subhub: SubHubRecord | None = None
+    route_legs: list[dict[str, Any]]
+    route_options: list[dict[str, Any]]
+    if priority == "NORMAL":
+        subhubs = session.scalars(
+            select(SubHubRecord)
+            .where(
+                SubHubRecord.parent_mother_hub_id == mother.id,
+                SubHubRecord.is_active.is_(True),
+            )
+            .order_by(SubHubRecord.id)
+        ).all()
+        if not subhubs:
+            raise HTTPException(
+                status_code=409,
+                detail="No active Subhub is assigned to the nearest Mother Hub.",
+            )
+        candidates: list[tuple[float, SubHubRecord, list[dict[str, Any]]]] = []
+        route_error: RoadRouteUnavailableError | None = None
+        for candidate in subhubs:
+            try:
+                legs = [
+                    road_route(
+                        (mother.latitude, mother.longitude),
+                        (candidate.latitude, candidate.longitude),
+                    ),
+                    road_route(
+                        (candidate.latitude, candidate.longitude), customer
+                    ),
+                ]
+            except RoadRouteUnavailableError as error:
+                route_error = error
+                continue
+            candidates.append(
+                (sum(leg["distance_km"] for leg in legs), candidate, legs)
+            )
+        if not candidates:
+            if route_error is not None:
+                raise HTTPException(status_code=503, detail=str(route_error)) from route_error
+            raise HTTPException(
+                status_code=503, detail="No routable Subhub delivery path is available."
+            )
+        candidates.sort(key=lambda item: item[0])
+        _, subhub, route_legs = candidates[0]
+        route_options = _route_options(
+            [
+                _route_option(
+                    f"Via {candidate.name}",
+                    candidate_legs,
+                    _route_stops(
+                        mother,
+                        candidate,
+                        customer_address,
+                        customer,
+                    ),
+                )
+                for _, candidate, candidate_legs in candidates
+            ]
+        )
+    else:
+        try:
+            alternatives = road_routes(
+                (mother.latitude, mother.longitude), customer
+            )
+        except RoadRouteUnavailableError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        route_legs = [
+            min(
+                alternatives,
+                key=lambda leg: leg["posted_speed_travel_time_minutes"],
+            )
+        ]
+        stops_for_direct = _route_stops(
+            mother, None, customer_address, customer
+        )
+        route_options = _route_options(
+            [
+                _route_option(
+                    f"Route {index + 1}",
+                    [alternative],
+                    stops_for_direct,
+                )
+                for index, alternative in enumerate(alternatives)
+            ]
+        )
+
+    return mother, mother_distance_km, subhub, route_legs, route_options
+
+
 @router.post(
     "/orders",
     response_model=OrderResponse,
@@ -361,137 +605,14 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
                 detail="No available on-duty driver and idle truck are available.",
             )
 
-    try:
-        address_records = request.app.state.fleet_store.list_records("addresses")
-        if body.address_id:
-            address = resolve_address(
-                address_records, body.customer_address, body.address_id
-            )
-        elif body.osm_latitude is not None and body.osm_longitude is not None:
-            address = resolve_openstreetmap_coordinates(
-                body.customer_address,
-                body.osm_latitude,
-                body.osm_longitude,
-                body.osm_location_method or "suggestion",
-            )
-        else:
-            try:
-                address = resolve_address(address_records, body.customer_address)
-            except AddressNotFoundError:
-                address = resolve_customer_address(body.customer_address)
-    except AddressNotFoundError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except AddressGeocodingError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except GeocoderUnavailableError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+    address = _resolve_order_address(request, body)
     customer = (address["latitude"], address["longitude"])
     customer_address = address.get("full_address", body.customer_address)
 
     with sessions() as session:
-        mothers = session.scalars(
-            select(MotherHubRecord)
-            .where(MotherHubRecord.is_active.is_(True))
-            .order_by(MotherHubRecord.id)
-        ).all()
-        if not mothers:
-            raise HTTPException(
-                status_code=409, detail="No active Mother Hub is configured."
-            )
-
-        mother, mother_distance_km = min(
-            (
-                (hub, haversine_km((hub.latitude, hub.longitude), customer))
-                for hub in mothers
-            ),
-            key=lambda candidate: candidate[1],
+        mother, mother_distance_km, subhub, route_legs, route_options = _plan_route(
+            session, customer, customer_address, body.priority, require_fleet=True
         )
-        subhub: SubHubRecord | None = None
-        route_legs: list[dict[str, Any]]
-        route_options: list[dict[str, Any]]
-
-        if body.priority == "NORMAL":
-            subhubs = session.scalars(
-                select(SubHubRecord)
-                .where(
-                    SubHubRecord.parent_mother_hub_id == mother.id,
-                    SubHubRecord.is_active.is_(True),
-                )
-                .order_by(SubHubRecord.id)
-            ).all()
-            if not subhubs:
-                raise HTTPException(
-                    status_code=409,
-                    detail="No active Subhub is assigned to the nearest Mother Hub.",
-                )
-            candidates: list[tuple[float, SubHubRecord, list[dict[str, Any]]]] = []
-            route_error: RoadRouteUnavailableError | None = None
-            for candidate in subhubs:
-                try:
-                    legs = [
-                        road_route(
-                            (mother.latitude, mother.longitude),
-                            (candidate.latitude, candidate.longitude),
-                        ),
-                        road_route(
-                            (candidate.latitude, candidate.longitude), customer
-                        ),
-                    ]
-                except RoadRouteUnavailableError as error:
-                    route_error = error
-                    continue
-                candidates.append(
-                    (sum(leg["distance_km"] for leg in legs), candidate, legs)
-                )
-            if not candidates:
-                if route_error is not None:
-                    raise HTTPException(status_code=503, detail=str(route_error)) from route_error
-                raise HTTPException(
-                    status_code=503, detail="No routable Subhub delivery path is available."
-                )
-            candidates.sort(key=lambda item: item[0])
-            _, subhub, route_legs = candidates[0]
-            route_options = _route_options(
-                [
-                    _route_option(
-                        f"Via {candidate.name}",
-                        candidate_legs,
-                        _route_stops(
-                            mother,
-                            candidate,
-                            customer_address,
-                            customer,
-                        ),
-                    )
-                    for _, candidate, candidate_legs in candidates
-                ]
-            )
-        else:
-            try:
-                alternatives = road_routes(
-                    (mother.latitude, mother.longitude), customer
-                )
-            except RoadRouteUnavailableError as error:
-                raise HTTPException(status_code=503, detail=str(error)) from error
-            route_legs = [
-                min(
-                    alternatives,
-                    key=lambda leg: leg["posted_speed_travel_time_minutes"],
-                )
-            ]
-            stops_for_direct = _route_stops(
-                mother, None, customer_address, customer
-            )
-            route_options = _route_options(
-                [
-                    _route_option(
-                        f"Route {index + 1}",
-                        [alternative],
-                        stops_for_direct,
-                    )
-                    for index, alternative in enumerate(alternatives)
-                ]
-            )
 
         geometry = _join_geometry(route_legs)
         distance_km = sum(leg["distance_km"] for leg in route_legs)
@@ -501,6 +622,7 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
         route_sources = sorted({leg.get("source", "OSM") for leg in route_legs})
         route_source = "+".join(route_sources)
         stops = _route_stops(mother, subhub, customer_address, customer)
+        charges = price_quote(distance_km, body.priority)
 
     try:
         with sessions.begin() as session:
@@ -517,12 +639,11 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
                 raise HTTPException(
                     status_code=404, detail="This Order ID reservation has expired."
                 )
-            assignment = _available_driver_and_truck(session, lock=True)
+            assignment = _available_driver_and_truck(
+                session, lock=True, mother=mother, subhub=subhub
+            )
             if assignment is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="No available on-duty driver and idle truck are available.",
-                )
+                raise HTTPException(status_code=409, detail=_no_fleet_message(mother))
             driver, truck = assignment
             record = OrderRecord(
                 order_id=body.order_id,
@@ -542,6 +663,9 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
                 estimated_travel_time_minutes=duration_minutes,
                 route_coordinates=geometry,
                 order_status="ASSIGNED",
+                delivery_charge=charges["delivery_charge"],
+                priority_fee=charges["priority_fee"],
+                total_charge=charges["total_charge"],
             )
             session.add(record)
             session.flush()
@@ -632,6 +756,28 @@ def get_order_route(order_id: str, request: Request) -> OrderRouteResponse:
             source=route.source,
             route_options=route.route_options,
         )
+
+
+@router.get("/orders/{order_id}/directions", response_model=OrderDirectionsResponse)
+def get_order_directions(order_id: str, request: Request) -> OrderDirectionsResponse:
+    """Turn-by-turn steps for the driver. Best effort: needs the OSRM road service."""
+    sessions = _sessions(request)
+    with sessions() as session:
+        route = session.get(OrderRouteRecord, order_id)
+        if route is None:
+            raise HTTPException(status_code=404, detail="Route not found for this order.")
+        points = [(stop["latitude"], stop["longitude"]) for stop in route.stops]
+    try:
+        steps = road_directions(points)
+    except RoadRouteUnavailableError as error:
+        return OrderDirectionsResponse(
+            order_id=order_id, available=False, message=str(error)
+        )
+    return OrderDirectionsResponse(
+        order_id=order_id,
+        available=bool(steps),
+        steps=[DirectionStep(**step) for step in steps],
+    )
 
 
 @router.patch("/orders/{order_id}/status", response_model=OrderResponse)

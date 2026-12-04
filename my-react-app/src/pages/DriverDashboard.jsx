@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Check, ChevronDown, CircleCheck, Clock, MapPin, Navigation, Phone, Ruler, Warehouse } from "lucide-react";
+import DeliveryView from "../components/DeliveryView";
+import { currentOrder } from "../orderRoute";
 import RouteMap from "../components/RouteMap";
 import RouteOptions from "../components/RouteOptions";
 import { Title, Status, Region } from "../components/ui";
 import { regionOf } from "../data/places";
-import { useRoutes } from "../hooks";
+import { PREFS, recReasonKey, recommendedPref, useRoutes } from "../hooks";
 import { useT } from "../i18n";
 
 const CHECKS = 5; // handover steps, worded in i18n as check.0 … check.4
@@ -30,25 +32,34 @@ function MyOrders({ orders }) {
 }
 const ORDER_TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
 
-export default function DriverDashboard({ me, truck, trip, plan, deliver, orders = [] }) {
+export default function DriverDashboard({ me, truck, trip, plan, choice, choosePlan, deliver, orders = [] }) {
   const t = useT();
   const [checks, setChecks] = useState([]); // steps ticked for the parcel being handed over
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [picking, setPicking] = useState(""); // the option whose pick is being saved
   const road = useRoutes(trip, truck);
-  const route = road?.options?.[plan ?? "fastest"]; // the option the control room assigned, else the fastest
+  // His own pick when he made one, else the option the control room assigned, else the fastest.
+  const effective = choice ?? plan ?? "fastest";
+  const route = road?.options?.[effective];
+  const rec = recommendedPref();
   const name = t.d(me.name), first = name.split(" ")[0];
 
-  if (!trip) return <main className="wrap driver"><div className="greet"><h1>{t("greet", { name: first })}</h1><p>{t("noTrip", { name })}</p></div><div className="cols"><MyOrders orders={orders} /></div></main>;
+  if (!trip) return <main className="wrap driver"><div className="greet"><h1>{t("greet", { name: first })}</h1><p>{t("noTrip", { name })}</p></div><DeliveryView order={currentOrder(orders)} /><div className="cols"><MyOrders orders={orders} /></div></main>;
 
   const n = trip.parcels_total, done = trip.parcels_delivered, live = trip.status === "in_progress";
   // Driving time still ahead: the assigned route's time (else the trip's estimate), scaled by the parcels left.
   const total = route?.min ?? trip.estimated_travel_time_minutes;
   const left = total != null && n ? Math.round(total * (1 - done / n)) : null;
   const toggle = (i) => setChecks((c) => (c.includes(i) ? c.filter((x) => x !== i) : [...c, i]));
-  // Each parcel carries an equal share of the CO₂ the assigned option saves over the fastest one for the whole trip.
-  const pref = plan ?? "fastest", opts = road?.options;
+  // Each parcel carries an equal share of the CO₂ the driven option saves over the fastest one for the whole trip.
+  const pref = effective, opts = road?.options;
+  const pick = (p) => {
+    if (p === choice) return;
+    setPicking(p);
+    choosePlan(me.id, p).then(() => setPicking(""), () => setPicking(""));
+  };
   const share = opts && n ? Math.max(0, (opts.fastest.co2 - opts[pref].co2) / n) : 0;
   const handOver = () => {
     setBusy(true); setFailed(false);
@@ -94,16 +105,21 @@ export default function DriverDashboard({ me, truck, trip, plan, deliver, orders
         <div className="bar big"><i style={{ width: `${n ? (done / n) * 100 : 0}%` }} /></div>
       </div>
 
+      {orders.length > 0 && <DeliveryView order={currentOrder(orders)} />}
+
       <div className="cols">
-        <div className="card map-card"><Title>{t("yourRoute")}</Title><RouteMap trip={trip} truck={truck} pref={plan} progress={n ? done / n : 0} big banner={banner} />
+        <div className="card map-card"><Title right={<div className="switch">{PREFS.map((p) => (
+          <button key={p} type="button" className={effective === p ? "on" : ""} disabled={picking === p} onClick={() => pick(p)} title={p === rec ? t(recReasonKey(trip?.order?.priority)) : undefined}>{t(`pref.${p}`)}{p === rec && " ★"}</button>
+        ))}</div>}>{t("pickRoute")}</Title><RouteMap trip={trip} truck={truck} pref={effective} progress={n ? done / n : 0} showAll big banner={banner} />
           <div className="conds">
+            <span className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)} ★</b> · {t(recReasonKey(trip?.order?.priority))}</span>
             <span><MapPin size={15} />{t.d(trip.route_name)}</span>
             <Region v={regionOf(trip)} />
             {route && <span><Ruler size={15} />{t("km", { n: route.km })}</span>}
             {total != null && <span><Clock size={15} />{t("min", { n: Math.round(total) })}</span>}
           </div>
         </div>
-        <div className="card"><Title>{t("why")}</Title>{truck ? <RouteOptions trip={trip} truck={truck} chosen={plan} /> : <p className="empty">{t("noTrip", { name })}</p>}</div>
+        <div className="card"><Title>{t("why")}</Title>{truck ? <RouteOptions trip={trip} truck={truck} chosen={effective} /> : <p className="empty">{t("noTrip", { name })}</p>}</div>
       </div>
 
       <div className="cols">

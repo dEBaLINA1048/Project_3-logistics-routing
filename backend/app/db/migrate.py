@@ -14,6 +14,7 @@ from app.db.models import Base
 from app.db.postgres import (
     _seed_empty_database,
     seed_address_catalog,
+    seed_hub_fleet,
     sync_hubs_from_facilities,
     sync_order_trips,
 )
@@ -97,6 +98,31 @@ def migrate_order_management(engine: Engine, settings: Settings) -> None:
                         "ON DELETE RESTRICT"
                     )
                 )
+    for table in ("drivers", "trucks"):
+        if "home_hub_id" not in {
+            column["name"] for column in inspect(engine).get_columns(table)
+        }:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN home_hub_id VARCHAR(64)")
+                )
+                connection.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table}_home_hub_id "
+                        f"ON {table} (home_hub_id)"
+                    )
+                )
+    for table in ("drivers", "trucks"):
+        if "is_removed" not in {
+            column["name"] for column in inspect(engine).get_columns(table)
+        }:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {table} ADD COLUMN is_removed "
+                        "BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
     route_columns = {
         column["name"] for column in inspect(engine).get_columns("order_routes")
     }
@@ -108,6 +134,52 @@ def migrate_order_management(engine: Engine, settings: Settings) -> None:
                     "JSON NOT NULL DEFAULT '[]'"
                 )
             )
+    # The driver's own route pick, and messages that came from a driver.
+    if "driver_pref" not in {
+        column["name"] for column in inspect(engine).get_columns("route_plans")
+    }:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE route_plans ADD COLUMN driver_pref VARCHAR(16)")
+            )
+    if "from_driver" not in {
+        column["name"] for column in inspect(engine).get_columns("messages")
+    }:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE messages ADD COLUMN from_driver "
+                    "BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
+    # Pricing columns: backfill existing orders from their route distance.
+    with engine.begin() as connection:
+        orders_columns = {
+            column["name"] for column in inspect(engine).get_columns("orders")
+        }
+        for column in ("delivery_charge", "priority_fee", "total_charge"):
+            if column not in orders_columns:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE orders ADD COLUMN {column} "
+                        "FLOAT NOT NULL DEFAULT 0"
+                    )
+                )
+        connection.execute(
+            text(
+                "UPDATE orders SET "
+                "delivery_charge = ROUND(route_distance_km * :rate), "
+                "priority_fee = CASE WHEN priority <> 'NORMAL' "
+                "THEN ROUND(route_distance_km * :rate * :fee) ELSE 0 END, "
+                "total_charge = ROUND(route_distance_km * :rate * "
+                "(CASE WHEN priority <> 'NORMAL' THEN 1 + :fee ELSE 1 END)) "
+                "WHERE delivery_charge = 0"
+            ),
+            {
+                "rate": settings.delivery_rate_per_km,
+                "fee": settings.priority_fee_rate,
+            },
+        )
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -124,5 +196,6 @@ def migrate_order_management(engine: Engine, settings: Settings) -> None:
     if settings.postgres_seed_demo_data:
         _seed_empty_database(sessions)
     sync_hubs_from_facilities(sessions)
+    seed_hub_fleet(sessions, settings.postgres_seed_demo_data)
     seed_address_catalog(sessions)
     sync_order_trips(sessions)

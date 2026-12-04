@@ -5,7 +5,9 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from app.schemas.orders import Address
 from app.services.address_catalog import search_addresses as search_catalogue
 from app.services.geocoding import (
+    AddressGeocodingError,
     GeocoderUnavailableError,
+    reverse_openstreetmap,
     search_openstreetmap_places,
 )
 
@@ -50,6 +52,24 @@ def suggest_addresses(
         if len(unique) == limit:
             break
     return unique
+
+
+@router.get("/reverse", response_model=Address)
+def reverse_address(
+    lat: float = Query(..., ge=-90, le=90, description="Latitude of the clicked map point."),
+    lon: float = Query(..., ge=-180, le=180, description="Longitude of the clicked map point."),
+) -> Address:
+    """Fill the address box from a point clicked on the map (reverse geocoding)."""
+    try:
+        suggestion = reverse_openstreetmap(lat, lon)
+    except AddressGeocodingError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except GeocoderUnavailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    return Address.model_validate(suggestion)
 
 
 @router.get("/{address_id}", response_model=Address)

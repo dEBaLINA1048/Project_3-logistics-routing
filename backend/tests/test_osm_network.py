@@ -127,3 +127,26 @@ def test_network_route_api_returns_static_route_without_ml_estimates(
     assert result["fuel_consumption_liters"] is None
     assert result["co2_emissions_kg"] is None
     assert len(result["geometry"]) == 2
+
+
+def test_alternative_routes_use_genuinely_different_roads(tmp_path) -> None:
+    from app.services.osm_network import find_osm_alternative_routes_in_database
+
+    pbf = tmp_path / "roads.osm.pbf"
+    database = tmp_path / "graph.sqlite"
+    _write_test_pbf(pbf)
+    import_osm_pbf(pbf, database, bbox=(88.2, 22.4, 88.4, 22.7))
+
+    routes = find_osm_alternative_routes_in_database(
+        database, 22.58, 88.30, 22.58, 88.32, count=3
+    )
+
+    assert len(routes) == 2  # the fixture has exactly two parallel roads
+    middle_nodes = {tuple(route["node_path"][1:-1]) for route in routes}
+    assert middle_nodes == {(2,), (4,)}
+    assert routes[0]["distance_km"] <= routes[1]["distance_km"]
+    # A single-road trip honestly returns one route.
+    single = find_osm_alternative_routes_in_database(
+        database, 22.58, 88.31, 22.58, 88.32, count=3
+    )
+    assert len(single) == 1

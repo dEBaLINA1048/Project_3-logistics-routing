@@ -19,12 +19,14 @@ class DriverCreate(BaseModel):
     status: Literal["on_duty", "off_duty"] = "off_duty"
     truck_id: str | None = None
     route_name: str | None = None
+    home_hub_id: str | None = Field(default=None, max_length=64)
 
 
 class Driver(DriverCreate):
     """Driver roster record with generated identifier."""
 
     id: str
+    is_removed: bool = False
 
 
 class TruckCreate(BaseModel):
@@ -35,6 +37,7 @@ class TruckCreate(BaseModel):
     registration_number: str = Field(min_length=1, max_length=64)
     vehicle_type: str = Field(min_length=1, max_length=64)
     payload_kg: float = Field(
+        default=1000,  # placeholder only: orders have no weight yet, so the add form does not ask for it
         alias="Payload",
         validation_alias=AliasChoices("Payload", "payload_kg"),
         serialization_alias="Payload",
@@ -43,12 +46,14 @@ class TruckCreate(BaseModel):
     status: Literal["on_road", "garage", "idle"] = "garage"
     driver_id: str | None = None
     route_name: str | None = None
+    home_hub_id: str | None = Field(default=None, max_length=64)
 
 
 class Truck(TruckCreate):
     """Fleet vehicle record with generated identifier."""
 
     id: str
+    is_removed: bool = False
 
 
 class TripCreate(BaseModel):

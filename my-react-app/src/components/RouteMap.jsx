@@ -3,11 +3,12 @@ import { Maximize2, Minimize2 } from "lucide-react";
 import { MapContainer, TileLayer, Polyline, Marker, Tooltip, ZoomControl, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { PREF_COLOR, useRoutes } from "../hooks";
+import { PREF_COLOR, PREFS, useRoutes } from "../hooks";
 import { useT } from "../i18n";
+import GoMap from "./GoMap";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const TRUCK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>';
 
 // Point a fraction `f` of the way along a polyline, measured by distance.
@@ -51,7 +52,7 @@ const COLOR = "#3F51B5";
 
 // Draws one trip from its source to its destination, with the truck `progress` (0–1) of the way along.
 // Every candidate road is drawn faintly; the one for `pref` (fastest / balanced / greenest) is drawn on top in its colour.
-export default function RouteMap({ trip, truck, pref, progress = 0, big = false, banner }) {
+export default function RouteMap({ trip, truck, pref, progress = 0, big = false, banner, showAll = false }) {
   const t = useT();
   const [full, setFull] = useState(false);
   useEffect(() => {
@@ -71,16 +72,20 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
   const shown = road.options?.[pref ?? "fastest"];
   const line = shown?.line ?? lines[0];
   const color = pref ? PREF_COLOR[pref] : COLOR;
+  // showAll (control room): the three options side by side, each in its own colour, chosen one on top.
+  const allOpts = showAll && road.options ? PREFS.map((p) => road.options[p]).filter(Boolean) : null;
+  const optLines = new Set((allOpts ?? []).map((o) => o.line));
 
   return (
     <div className={`map-wrap ${big ? "big" : ""} ${full ? "full" : ""}`}>
-      <MapContainer className="map" center={road.from} zoom={11} scrollWheelZoom={full} zoomSnap={0.25} zoomControl={false}>
+      <MapContainer className="map" center={road.from} zoom={11} scrollWheelZoom={full} zoomSnap={0.25} zoomControl={false} attributionControl={false}>
         <TileLayer url={TILES} attribution={ATTRIB} maxZoom={19} />
+        <div className="osm-credit">© OpenStreetMap</div>
         <ZoomControl key={t.lang} position="bottomright" zoomInTitle={t("map.zoomIn")} zoomOutTitle={t("map.zoomOut")} />
         <WheelZoom on={full} />
         <Frame lines={lines} />
 
-        {lines.filter((l) => l !== line).map((l, i) => (
+        {!showAll && lines.filter((l) => l !== line && !optLines.has(l)).map((l, i) => (
           <Polyline key={i} positions={l} pathOptions={{ color: "#6E6A80", weight: 4, opacity: 0.45, dashArray: "6 8" }} interactive={false} />
         ))}
         <Polyline positions={line} pathOptions={{ color: "#fff", weight: 10, opacity: 0.9 }} interactive={false} />
@@ -107,9 +112,10 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
       )}
 
       <div className="map-legend">
-        {shown && !loose && <span><i className="sw" style={{ background: color }} /><b>{t(`pref.${shown.pref}`)}</b> · {t("km", { n: shown.km })} · {t("min", { n: shown.min })}</span>}
-        {lines.length > 1 && <span><i className="sw alt" />{t("map.others", { n: lines.length - 1 })}</span>}
-        <span><i className={`sw ${loose ? "dots" : ""}`} style={loose ? undefined : { background: "#9a96a8" }} />{t(`map.via.${road.via}`)}</span>
+        {allOpts && !loose ? allOpts.map((o) => (
+          <span key={o.pref}><i className="sw" style={{ background: PREF_COLOR[o.pref] }} /><b>{t(`pref.${o.pref}`)}{o === shown ? ` ★` : ""}</b> · {t("km", { n: o.km })} · {t("min", { n: o.min })}</span>
+        )) : shown && !loose && <span><i className="sw" style={{ background: color }} /><b>{t(`pref.${shown.pref}`)}</b> · {t("km", { n: shown.km })} · {t("min", { n: shown.min })}</span>}
+        <GoMap line={line} color={color} disabled={loose} />
       </div>
     </div>
   );

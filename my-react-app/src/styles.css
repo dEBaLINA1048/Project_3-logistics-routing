@@ -63,7 +63,7 @@ svg{flex:none}
 .auth-brand h1{font-size:24px;color:var(--indigo);line-height:1.1}
 .auth-brand small{letter-spacing:.1em;text-transform:uppercase;font-size:11px;font-weight:700;color:var(--ink-2);margin-top:3px;line-height:1.35;text-wrap:balance}
 .auth-card h2{font-size:22px}
-.auth-sub{color:var(--mute);font-size:14px;margin:2px 0 16px}
+.auth-sub{color:var(--mute);font-size:14px;margin:2px 0 16px}.rec-note{display:block;color:var(--mute);font-size:12.5px;margin:4px 0}.rec-star{color:var(--gold,#B8860B)}.driver-chose{font-size:13px;margin:2px 0 6px;padding:6px 10px;background:var(--sunk);border-radius:8px}.auth-hint{color:var(--mute);font-size:12.5px;margin:-6px 0 12px;text-align:center}
 .switch.auth-roles{display:flex;margin-bottom:16px}.auth-roles button{flex:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 12px}
 .field{display:block;margin-bottom:14px}
 .field>span:first-child{display:block;font-weight:600;font-size:13.5px;margin-bottom:6px}
@@ -193,6 +193,8 @@ tbody tr{transition:background .12s}
 .chips .on .n{background:#fff}
 .card.scroll{overflow-x:auto}
 .card.scroll td{white-space:nowrap}
+.card.scroll.trips td:nth-child(5){white-space:normal;min-width:170px;max-width:250px}
+.card.scroll.trips td:nth-child(4){white-space:normal;min-width:140px;max-width:200px}
 .dash{color:var(--line)}
 .star{color:var(--gold)}
 .rating{display:inline-flex;align-items:center;gap:4px}
@@ -254,7 +256,7 @@ table.compact td{padding:9px 8px}
 .mk-truck{background:var(--indigo);border-width:3px;position:relative}
 .mk-truck::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--indigo);animation:ping 1.8s ease-out infinite}
 @keyframes ping{from{opacity:.7;transform:scale(.8)}to{opacity:0;transform:scale(1.6)}}
-.map-legend{position:absolute;left:10px;bottom:22px;z-index:500;display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 20px);
+.map-legend{position:absolute;left:10px;bottom:22px;z-index:500;display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 64px);
   background:rgba(255,254,249,.92);backdrop-filter:blur(4px);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:12px;color:var(--ink-2);pointer-events:none}
 .map-legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .map-legend span.on{color:var(--ink);font-weight:600}
@@ -378,7 +380,7 @@ textarea:focus{outline:none;border-color:var(--saffron);box-shadow:0 0 0 3px var
   .map-card .map-wrap:not(.full){border-radius:0;border-left:0;border-right:0}
   .map-wrap.big .map{height:clamp(400px,72svh,700px)} /* svh, not dvh: the browser bar hiding must not resize (and re-fit) the map */
   .top{position:static} /* a pinned header would cover a fifth of the map on a phone */
-  .map-wrap.big .map-legend{display:none}
+  .map-wrap.big .map-legend span{display:none} /* phones: hide the text legend on the big map, keep the Go to map button */
 }
 @media(max-width:560px){
   .top-in{padding:10px 16px}.wrap{padding:20px 16px 8px}
@@ -397,6 +399,11 @@ small.ok{display:flex;align-items:center;gap:4px;color:var(--green);margin-top:5
 .order-new{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:22px;align-items:start}
 .order-map .map{height:430px}
 .order-form .chips.filter{flex-wrap:wrap}
+.price-box{margin-bottom:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:4px;background:var(--surface-2)}
+.price-row{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;color:var(--ink-2)}
+.price-row.total{border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;font-size:14.5px;color:var(--ink)}
+.price-box>small{color:var(--mute);font-size:12px}
+.price-box .api-note{margin-top:0}
 .order-form .field input[aria-invalid]{border-color:var(--red)}
 .addr{position:relative}
 .addr-box{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:0 6px 0 12px;background:var(--surface);transition:border-color .15s,box-shadow .15s}
@@ -440,3 +447,73 @@ li.addr-none{cursor:default;color:var(--mute);font-size:13.5px}
   .order-map .map{height:300px}
 }
 .orders-tab{display:grid;gap:20px}
+
+/* ---------- add / remove drivers and trucks ---------- */
+.fleet-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 14px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;background:var(--sunk)}
+.fleet-form .field{margin-bottom:6px}
+.fleet-form select{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;color:inherit;background:var(--surface)}
+.fleet-form-actions{grid-column:1/-1;display:flex;gap:8px}
+.form-err{grid-column:1/-1;color:var(--red);margin:0;font-size:13.5px}
+.ghost-btn.on{border-color:var(--saffron);background:var(--saffron-soft)}
+.ghost-btn.danger{color:var(--red);margin-left:6px}
+.ghost-btn:disabled{opacity:.5;cursor:not-allowed}
+.hub-block{margin-top:22px}
+.hub-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid var(--saffron-soft)}
+.hub-head h3{margin:0;font-size:17px}
+.hub-head small{color:var(--mute);flex:1}
+.hub-head .fleet-form{flex-basis:100%;margin:6px 0 0}
+.hub-block table{width:100%}.hub-block td.end{white-space:nowrap}
+
+/* ---------- driver profile card ---------- */
+.modal-back{position:fixed;inset:0;background:rgba(30,28,20,.45);display:flex;align-items:flex-start;justify-content:center;padding:32px 16px;overflow:auto;z-index:50}
+.dc{width:100%;max-width:1000px;position:relative}
+.dc-close{position:absolute;top:12px;right:14px}
+.dc-head{display:flex;gap:16px;align-items:center;margin-bottom:18px}
+.dc-head .avatar{width:64px;height:64px;font-size:22px}
+.dc-head h2{margin:0;font-size:24px}
+.dc-head small{display:block;color:var(--mute);margin:2px 0 6px}
+.best{display:inline-block;background:var(--gold-soft);color:#85600F;border-radius:999px;padding:2px 12px;font-size:12.5px;font-weight:600}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+.nums .stat b{font-size:24px;display:block;margin-top:4px}
+.two{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}
+.dc h3{margin:0 0 10px;font-size:15px}
+.chart{display:flex;align-items:flex-end;gap:26px;height:130px;border-bottom:1px solid var(--line);padding:0 14px}
+.chart>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%}
+.chart i{display:block;width:100%;border-radius:6px 6px 0 0;min-height:2px}
+.chart span{font-size:12.5px;font-weight:600}
+.lbl{display:flex;gap:26px;padding:6px 14px;color:var(--mute);font-size:12.5px}.lbl span{flex:1;text-align:center}
+.co2{margin-top:16px;background:var(--green-soft);color:var(--green);border-radius:12px;padding:12px 14px}
+.co2 b{font-size:22px;display:block}.co2 small{display:block;color:var(--ink-2)}
+.dc-note{color:var(--mute);font-size:12.5px;margin:8px 0 0}
+.name-link{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--indigo);cursor:pointer;text-align:left}
+.name-link:hover{text-decoration:underline}
+@media(max-width:800px){.nums{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
+.dc td:nth-child(1),.dc td:nth-child(4),.dc td:nth-child(5),.dc th{white-space:nowrap}
+/* West Bengal district boundaries on the order map */
+.district-label{transform:translate(-50%,-50%);background:rgba(255,255,255,.78);padding:1px 5px;border-radius:5px;font-size:11px;font-weight:600;color:#3a342c;white-space:nowrap;box-shadow:0 0 2px rgba(0,0,0,.25)}
+.state-label{transform:translate(-50%,-50%);font-size:16px;font-weight:700;letter-spacing:2px;color:#5b5346;white-space:nowrap;text-transform:uppercase;opacity:.85}
+
+.route-arrow{width:16px;height:16px;display:grid;place-items:center;color:#fff;font-size:11px;line-height:1;background:#25397A;border:1.5px solid #fff;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.delivery .order-map .map{height:360px}
+.delivery-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:760px){.delivery-grid{grid-template-columns:1fr}}
+.delivery-info{display:grid;gap:10px}
+.delivery-cust{display:grid;gap:4px;font-size:14px}
+.delivery-cust b{font-size:16px}
+.delivery-cust a{color:var(--indigo)}
+.delivery-nums{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;color:var(--ink-2)}
+.delivery-nums span{display:flex;gap:5px;align-items:center}
+.gmaps-btn{display:inline-flex;gap:6px;align-items:center;justify-content:center;text-decoration:none}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:0;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.steps li{display:flex;justify-content:space-between;gap:10px;padding:7px 10px;font-size:13px;border-bottom:1px solid var(--line-soft)}
+.steps li:last-child{border-bottom:0}
+.steps li small{color:var(--mute);white-space:nowrap}
+.steps-note{font-size:12.5px;color:var(--mute);margin:0}
+
+.planner .delivery-grid{grid-template-columns:1fr}
+.planner .delivery .order-map .map{height:280px}
+
+.opt-note{margin:8px 0 0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+
+.gomap-btn{display:inline-flex;align-items:center;gap:5px;margin-left:auto;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;color:var(--indigo);text-decoration:none}
+.osm-credit{position:absolute;bottom:2px;right:6px;z-index:500;font-size:10px;color:#555;background:rgba(255,255,255,.7);padding:0 4px;border-radius:3px;pointer-events:none}

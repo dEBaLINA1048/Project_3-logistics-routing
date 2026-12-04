@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Clock, Fuel, Leaf, Ruler, Sparkles } from "lucide-react";
+import { ArrowUp, Clock, Fuel, Leaf, Ruler, Sparkles } from "lucide-react";
 import { PREFS, PREF_COLOR, option, useRoutes } from "../hooks";
 import { useT } from "../i18n";
 
@@ -10,11 +10,12 @@ export default function RouteOptions({ trip, truck, chosen }) {
   if (!data.options) return <p className="empty">{t("map.via.loading")}</p>;
 
   const all = PREFS.map((p) => option(data, p)), base = all[0], r = all.find((x) => x.pref === chosen);
-  const isBase = r === base;
+  const isBase = !r || r.line === base.line;
+  const pct = (a, b) => Math.round(((a - b) / b) * 100);
   const tiles = r && [
-    { Icon: Leaf, label: t("why.co2"), value: t("kg", { n: r.co2 }), note: isBase ? t("baseline") : t("lessPct", { p: Math.round((1 - r.co2 / base.co2) * 100) }), good: !isBase },
-    { Icon: Clock, label: t("why.time"), value: t("min", { n: r.min }), note: isBase ? t("fastest") : t("moreMin", { n: r.min - base.min }), up: !isBase },
-    { Icon: Fuel, label: t("why.fuel"), value: t("lit", { n: r.fuel }), note: isBase ? t("baseline") : t("lessPct", { p: Math.round((1 - r.fuel / base.fuel) * 100) }), good: !isBase },
+    { Icon: Leaf, label: t("why.co2"), value: t("kg", { n: r.co2 }), note: isBase ? t("tag.co2") : `+${pct(r.co2, base.co2)}%`, up: !isBase },
+    { Icon: Clock, label: t("why.time"), value: t("min", { n: r.min }), note: isBase ? t("tag.time") : t("moreMin", { n: r.min - base.min }), up: !isBase },
+    { Icon: Fuel, label: t("why.fuel"), value: t("lit", { n: r.fuel }), note: isBase ? t("tag.fuel") : `+${pct(r.fuel, base.fuel)}%`, up: !isBase },
     { Icon: Ruler, label: t("why.dist"), value: t("km", { n: r.km }), note: isBase ? t("baseline") : t("moreKm", { n: +(r.km - base.km).toFixed(1) }), up: !isBase },
   ];
 
@@ -36,14 +37,14 @@ export default function RouteOptions({ trip, truck, chosen }) {
 
   return (
     <div className="whyv">
-      <p className={`verdict ${r && !isBase ? "" : "warn"}`}><Sparkles size={17} />{t(`verdict.${chosen ?? "none"}`)}</p>
+      <p className={`verdict ${r && !isBase ? "" : "warn"}`}><Sparkles size={17} />{t(`verdict.${chosen ?? "none"}`)}{r && !isBase && r.line === base.line ? ` · ${t("opt.same")}` : ""}</p>
       {tiles && (
         <div className="why-tiles">
-          {tiles.map(({ Icon, label, value, note, good, up }) => (
+          {tiles.map(({ Icon, label, value, note, up }) => (
             <div key={label} className="why-tile">
               <small><Icon size={14} />{label}</small>
               <b>{value}</b>
-              <span className={`delta ${good ? "good" : ""}`}>{good && <ArrowDown size={13} />}{up && <ArrowUp size={13} />}{note}</span>
+              <span className="delta">{up && <ArrowUp size={13} />}{note}</span>
             </div>
           ))}
         </div>

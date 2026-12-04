@@ -20,6 +20,7 @@ class Message(BaseModel):
     driver_id: str
     text: str | None = None
     pref: RoutePreference | None = None
+    from_driver: bool = False
     created_at: datetime
     read: bool = False
 
@@ -56,9 +57,19 @@ class Delivery(BaseModel):
     created_at: datetime
 
 
+class DriverChoice(BaseModel):
+    """The route option a driver picked on his own screen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    driver_id: str = Field(min_length=1, max_length=64)
+    pref: RoutePreference
+
+
 class Dispatch(BaseModel):
-    """Messages and deliveries (newest first) and each driver's assigned route option."""
+    """Messages and deliveries (newest first), each driver's assigned route option and the option each driver picked himself."""
 
     messages: list[Message]
     plans: dict[str, RoutePreference]
+    driver_choices: dict[str, RoutePreference] = {}
     deliveries: list[Delivery] = []

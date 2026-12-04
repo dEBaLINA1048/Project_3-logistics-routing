@@ -2,6 +2,8 @@
 
 from fastapi.testclient import TestClient
 
+from tests.fleet_helpers import make_mother_hub
+
 
 def test_health_reports_demo_data_mode(client: TestClient) -> None:
     response = client.get("/health")
@@ -13,7 +15,7 @@ def test_driver_roster_returns_fake_records(client: TestClient) -> None:
     response = client.get("/api/v1/drivers")
     assert response.status_code == 200
     drivers = response.json()
-    assert len(drivers) == 15
+    assert len(drivers) == 22
     assert all(driver["name"] != "Demo Driver" for driver in drivers)
     assert all(len(driver["phone"]) == 10 for driver in drivers)
 
@@ -21,7 +23,7 @@ def test_driver_roster_returns_fake_records(client: TestClient) -> None:
 def test_truck_list_returns_fleet(client: TestClient) -> None:
     response = client.get("/api/v1/trucks")
     assert response.status_code == 200
-    assert len(response.json()) == 15
+    assert len(response.json()) == 22
     assert response.json()[0]["Payload"] == 2000
     assert "capacity_kg" not in response.json()[0]
 
@@ -108,10 +110,10 @@ def test_dashboard_summary_matches_demo_records(client: TestClient) -> None:
     response = client.get("/api/v1/dashboard/summary")
     assert response.status_code == 200
     assert response.json() == {
-        "drivers_total": 15,
-        "drivers_on_duty": 10,
-        "trucks_total": 15,
-        "trucks_in_garage": 4,
+        "drivers_total": 22,
+        "drivers_on_duty": 19,
+        "trucks_total": 22,
+        "trucks_in_garage": 2,
         "trucks_on_road": 5,
         "trips_in_progress": 5,
         "trips_completed": 2,
@@ -138,6 +140,7 @@ def test_create_driver_persists_to_sql_store(mysql_client: TestClient) -> None:
         "licence_number": "FAKE-LIC-100",
         "experience_years": 2,
         "rating": 4.5,
+        "home_hub_id": make_mother_hub(mysql_client),
     }
 
     response = mysql_client.post("/api/v1/drivers", json=payload)
@@ -157,6 +160,7 @@ def test_create_truck_persists_to_sql_store(mysql_client: TestClient) -> None:
         "registration_number": "DEMO-NEW-001",
         "vehicle_type": "truck",
         "Payload": 5000,
+        "home_hub_id": make_mother_hub(mysql_client),
     }
 
     response = mysql_client.post("/api/v1/trucks", json=payload)

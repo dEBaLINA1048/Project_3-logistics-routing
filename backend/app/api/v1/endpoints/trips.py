@@ -33,8 +33,8 @@ def post_trip(trip: TripCreate, request: Request) -> Trip:
 def post_delivery_assignment(body: NewDeliveryCreate, request: Request) -> Trip:
     """Create a delivery and automatically route it through West Bengal facilities."""
     store = request.app.state.fleet_store
-    drivers = store.list_records("drivers")
-    trucks = store.list_records("trucks")
+    drivers = [d for d in store.list_records("drivers") if not d.get("is_removed")]
+    trucks = [t for t in store.list_records("trucks") if not t.get("is_removed")]
     facilities = store.list_records("facilities")
 
     # Only an on-duty driver may be assigned, with their own truck when it is usable, otherwise

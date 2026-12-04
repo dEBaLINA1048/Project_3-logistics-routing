@@ -3,7 +3,14 @@
 from fastapi import APIRouter, HTTPException, Request, status
 
 from app.repositories.drivers import list_drivers
-from app.schemas.dispatch import Dispatch, MarkRead, Message, MessageCreate, PlanSet
+from app.schemas.dispatch import (
+    Dispatch,
+    DriverChoice,
+    MarkRead,
+    Message,
+    MessageCreate,
+    PlanSet,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["dispatch"])
 
@@ -35,3 +42,12 @@ def post_plan(body: PlanSet, request: Request) -> Message:
     """Assign a route option; the driver also gets a message saying so."""
     _known_driver(request, body.driver_id)
     return Message(**request.app.state.dispatch.set_plan(body.driver_id, body.pref))
+
+
+@router.post("/driver-choice", response_model=Message, status_code=status.HTTP_201_CREATED)
+def post_driver_choice(body: DriverChoice, request: Request) -> Message:
+    """Record the route option a driver picked himself; the control room gets a message saying so."""
+    _known_driver(request, body.driver_id)
+    return Message(
+        **request.app.state.dispatch.set_driver_choice(body.driver_id, body.pref)
+    )
