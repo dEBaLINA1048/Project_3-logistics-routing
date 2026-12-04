@@ -9,9 +9,12 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from app.services.osm_network import (
     DEFAULT_ROAD_DATABASE,
+    find_osm_alternative_routes_in_database,
     find_osm_route_in_database,
 )
 from app.schemas.routes import (
+    NetworkAlternativeRoute,
+    NetworkAlternativesResponse,
     NetworkRouteRequest,
     NetworkRouteResponse,
     RouteComparisonRequest,
@@ -226,4 +229,57 @@ def route_on_osm_network(
         fuel_consumption_liters=None,
         co2_emissions_kg=None,
         geometry=route["geometry"],
+    )
+
+
+@router.post(
+    "/network/alternatives",
+    response_model=NetworkAlternativesResponse,
+    responses={
+        503: {"description": "OSM road graph has not been imported."},
+        422: {"description": "No directed route exists for these coordinates."},
+    },
+)
+def route_alternatives_on_osm_network(
+    request: NetworkRouteRequest,
+) -> NetworkAlternativesResponse:
+    """Up to three genuinely different road routes over the local OSM graph."""
+    database_path = Path(
+        os.getenv("OSM_ROAD_DATABASE", str(DEFAULT_ROAD_DATABASE))
+    )
+    try:
+        routes = find_osm_alternative_routes_in_database(
+            database_path,
+            request.source_latitude,
+            request.source_longitude,
+            request.destination_latitude,
+            request.destination_longitude,
+            count=3,
+        )
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error),
+        ) from error
+    return NetworkAlternativesResponse(
+        is_mock=False,
+        notice=OSM_NOTICE,
+        source=request.source,
+        destination=request.destination,
+        routes=[
+            NetworkAlternativeRoute(
+                preference="fastest" if index == 0 else f"alternative-{index}",
+                distance_km=route["distance_km"],
+                posted_speed_travel_time_minutes=route[
+                    "posted_speed_travel_time_minutes"
+                ],
+                geometry=route["geometry"],
+            )
+            for index, route in enumerate(routes)
+        ],
     )

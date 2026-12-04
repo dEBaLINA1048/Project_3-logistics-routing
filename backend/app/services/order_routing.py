@@ -10,7 +10,11 @@ import httpx
 
 from app.core.config import get_settings
 from app.services.address_catalog import AddressNotFoundError  # noqa: F401  (re-export)
-from app.services.osm_network import DEFAULT_ROAD_DATABASE, find_osm_route_in_database
+from app.services.osm_network import (
+    DEFAULT_ROAD_DATABASE,
+    find_osm_alternative_routes_in_database,
+    find_osm_route_in_database,
+)
 
 
 class RoadRouteUnavailableError(RuntimeError):
@@ -43,6 +47,7 @@ def road_route(
         route = find_osm_route_in_database(
             database_path, source[0], source[1], destination[0], destination[1], "fastest"
         )
+        route.pop("node_path", None)
         return {**route, "source": "OSM"}
     except (FileNotFoundError, ValueError, sqlite3.Error):
         pass
@@ -106,6 +111,35 @@ def road_routes(
     )
     local_routes: list[dict[str, Any]] = []
     seen_geometries: set[tuple[tuple[float, float], ...]] = set()
+    # Genuinely different roads first (each one avoids the previous roads);
+    # the fastest/shortest pair below fills in when that search finds nothing.
+    try:
+        alternatives = find_osm_alternative_routes_in_database(
+            database_path,
+            source[0],
+            source[1],
+            destination[0],
+            destination[1],
+            count=min(limit, 3),
+        )
+    except (FileNotFoundError, ValueError, sqlite3.Error):
+        alternatives = []
+    for index, route in enumerate(alternatives):
+        route.pop("node_path", None)
+        geometry = [tuple(point) for point in route["geometry"]]
+        if geometry:
+            seen_geometries.add(tuple(geometry))
+            local_routes.append(
+                {
+                    "distance_km": route["distance_km"],
+                    "posted_speed_travel_time_minutes": route[
+                        "posted_speed_travel_time_minutes"
+                    ],
+                    "geometry": route["geometry"],
+                    "source": "OSM",
+                    "preference": "fastest" if index == 0 else f"alternative-{index}",
+                }
+            )
     for preference in ("fastest", "shortest"):
         try:
             route = find_osm_route_in_database(
@@ -207,3 +241,82 @@ def road_routes(
             "The road-routing service returned no usable route alternatives."
         )
     return results
+
+
+_TURN_WORDS = {
+    "left": "Turn left",
+    "right": "Turn right",
+    "slight left": "Bear left",
+    "slight right": "Bear right",
+    "sharp left": "Turn sharp left",
+    "sharp right": "Turn sharp right",
+    "uturn": "Make a U-turn",
+    "straight": "Continue straight",
+}
+
+
+def _step_text(step: dict[str, Any]) -> str:
+    """Plain-English instruction from an OSRM step (OSRM sends maneuvers, not sentences)."""
+    maneuver = step.get("maneuver") or {}
+    kind = maneuver.get("type", "")
+    modifier = maneuver.get("modifier", "")
+    road = step.get("name") or ""
+    on_road = f" onto {road}" if road else ""
+    if kind == "depart":
+        return f"Start{' on ' + road if road else ''}"
+    if kind == "arrive":
+        return "Arrive at the stop"
+    if kind in ("roundabout", "rotary"):
+        exit_number = maneuver.get("exit")
+        return f"At the roundabout, take exit {exit_number}{on_road}" if exit_number else f"Enter the roundabout{on_road}"
+    if kind == "merge":
+        return f"Merge{on_road}"
+    if kind in ("on ramp", "off ramp"):
+        return f"Take the ramp{on_road}"
+    if kind == "fork":
+        return f"Keep {modifier.split()[-1]} at the fork{on_road}" if modifier else f"Keep going at the fork{on_road}"
+    base = _TURN_WORDS.get(modifier, "Continue")
+    if kind in ("new name", "continue") and modifier in ("", "straight"):
+        return f"Continue{' on ' + road if road else ''}"
+    return f"{base}{on_road}"
+
+
+def road_directions(points: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    """Turn-by-turn steps through the given (lat, lon) stops from the OSRM road service.
+
+    The imported local OSM graph has no turn data, so this always asks OSRM and
+    needs internet. Raises RoadRouteUnavailableError when it cannot answer.
+    """
+    if len(points) < 2:
+        return []
+    settings = get_settings()
+    coordinate_path = ";".join(f"{lon},{lat}" for lat, lon in points)
+    try:
+        response = httpx.get(
+            f"{settings.routing_url.rstrip('/')}/{coordinate_path}",
+            params={"overview": "false", "steps": "true"},
+            headers={"User-Agent": settings.geocoder_user_agent},
+            timeout=15,
+        )
+        response.raise_for_status()
+        legs = response.json()["routes"][0]["legs"]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as error:
+        raise RoadRouteUnavailableError(
+            "Turn-by-turn directions are unavailable right now."
+        ) from error
+    steps: list[dict[str, Any]] = []
+    for leg_index, leg in enumerate(legs):
+        for step in leg.get("steps", []):
+            kind = (step.get("maneuver") or {}).get("type")
+            # Skip the "arrive" of a middle stop's duplicate "depart" noise; keep text simple.
+            if kind == "depart" and leg_index > 0:
+                continue
+            steps.append(
+                {
+                    "instruction": _step_text(step),
+                    "distance_m": round(float(step.get("distance", 0))),
+                    "road": step.get("name") or None,
+                    "leg": leg_index,
+                }
+            )
+    return steps

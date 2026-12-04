@@ -10,6 +10,15 @@ from app.main import app
 from app.db.models import Base
 from app.db.postgres import seed_address_catalog
 from app.repositories.store import FleetStore
+from app.services import geocoding
+
+
+@pytest.fixture(autouse=True)
+def _clear_photon_cache():
+    """The geocoder caches Photon answers briefly; tests must not share them."""
+    geocoding._photon_cache.clear()
+    yield
+    geocoding._photon_cache.clear()
 
 
 @pytest.fixture

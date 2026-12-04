@@ -1,137 +1,222 @@
 [
   {
     "id": "TRK-001",
-    "registration_number": "WB-FIC-TRK-001",
+    "registration_number": "WB-14-AK-4821",
     "vehicle_type": "mini_truck",
     "Payload": 2000,
     "status": "on_road",
     "driver_id": "DRV-001",
-    "route_name": "Kolkata–Howrah Urban Route"
+    "route_name": "Kolkata–Howrah Urban Route",
+    "home_hub_id": "FAC-WB-001"
   },
   {
     "id": "TRK-002",
-    "registration_number": "WB-FIC-TRK-002",
+    "registration_number": "WB-14-AM-1937",
     "vehicle_type": "van",
     "Payload": 1500,
     "status": "on_road",
     "driver_id": "DRV-002",
-    "route_name": "Kolkata–New Town Urban Route"
+    "route_name": "Kolkata–New Town Urban Route",
+    "home_hub_id": "FAC-WB-001"
   },
   {
     "id": "TRK-003",
-    "registration_number": "WB-FIC-TRK-003",
+    "registration_number": "WB-37-DA-2204",
     "vehicle_type": "truck",
     "Payload": 8000,
     "status": "on_road",
     "driver_id": "DRV-003",
-    "route_name": "Durgapur–Asansol Industrial Corridor"
+    "route_name": "Durgapur–Asansol Industrial Corridor",
+    "home_hub_id": "FAC-WB-004"
   },
   {
     "id": "TRK-004",
-    "registration_number": "WB-FIC-TRK-004",
+    "registration_number": "WB-37-DB-6631",
     "vehicle_type": "truck",
     "Payload": 12000,
     "status": "on_road",
     "driver_id": "DRV-004",
-    "route_name": "Bankura–Purulia Rural Route"
+    "route_name": "Bankura–Purulia Rural Route",
+    "home_hub_id": "FAC-WB-004"
   },
   {
     "id": "TRK-005",
-    "registration_number": "WB-FIC-TRK-005",
+    "registration_number": "WB-74-SA-5518",
     "vehicle_type": "mini_truck",
     "Payload": 2500,
     "status": "on_road",
     "driver_id": "DRV-005",
-    "route_name": "Kalimpong–Darjeeling Hill Route"
+    "route_name": "Kalimpong–Darjeeling Hill Route",
+    "home_hub_id": "FAC-WB-005"
   },
   {
     "id": "TRK-006",
-    "registration_number": "WB-FIC-TRK-006",
+    "registration_number": "WB-74-SB-2976",
     "vehicle_type": "van",
     "Payload": 1500,
-    "status": "garage",
-    "driver_id": null,
-    "route_name": null
+    "status": "idle",
+    "driver_id": "DRV-006",
+    "route_name": "Siliguri–Malda Route",
+    "home_hub_id": "FAC-WB-005"
   },
   {
     "id": "TRK-007",
-    "registration_number": "WB-FIC-TRK-007",
+    "registration_number": "WB-37-DC-0517",
     "vehicle_type": "truck",
     "Payload": 10000,
     "status": "garage",
-    "driver_id": null,
-    "route_name": null
+    "driver_id": "DRV-007",
+    "route_name": "Durgapur–Bardhaman Route",
+    "home_hub_id": "FAC-WB-004"
   },
   {
     "id": "TRK-008",
-    "registration_number": "WB-FIC-TRK-008",
+    "registration_number": "WB-14-AP-3306",
     "vehicle_type": "mini_truck",
     "Payload": 2000,
     "status": "idle",
-    "driver_id": null,
-    "route_name": null
+    "driver_id": "DRV-008",
+    "route_name": "Dankuni–Chandannagar Delivery Route",
+    "home_hub_id": "FAC-WB-001"
   },
   {
     "id": "TRK-009",
-    "registration_number": "WB-FIC-TRK-009",
+    "registration_number": "WB-14-AQ-7715",
     "vehicle_type": "van",
     "Payload": 1500,
     "status": "idle",
-    "driver_id": "DRV-008",
-    "route_name": "Dankuni-Howrah Delivery Route"
+    "driver_id": "DRV-009",
+    "route_name": "Dankuni–Serampore Local Route",
+    "home_hub_id": "FAC-WB-001"
   },
   {
     "id": "TRK-010",
-    "registration_number": "WB-FIC-TRK-010",
-    "vehicle_type": "mini_truck",
-    "Payload": 2200,
+    "registration_number": "WB-14-AR-2480",
+    "vehicle_type": "van",
+    "Payload": 1500,
     "status": "idle",
-    "driver_id": "DRV-009",
-    "route_name": "South Kolkata Local Route"
+    "driver_id": "DRV-010",
+    "route_name": "Dankuni–Bally Delivery Route",
+    "home_hub_id": "FAC-WB-001"
   },
   {
     "id": "TRK-011",
-    "registration_number": "WB-FIC-TRK-011",
-    "vehicle_type": "van",
-    "Payload": 1400,
+    "registration_number": "WB-51-BA-6103",
+    "vehicle_type": "mini_truck",
+    "Payload": 2200,
     "status": "idle",
-    "driver_id": "DRV-010",
-    "route_name": "North Kolkata Delivery Route"
+    "driver_id": "DRV-011",
+    "route_name": "Haringhata–Kalyani Regional Route",
+    "home_hub_id": "FAC-WB-002"
   },
   {
     "id": "TRK-012",
-    "registration_number": "WB-FIC-TRK-012",
-    "vehicle_type": "mini_truck",
-    "Payload": 2500,
+    "registration_number": "WB-51-BB-5522",
+    "vehicle_type": "van",
+    "Payload": 1500,
     "status": "idle",
-    "driver_id": "DRV-011",
-    "route_name": "Kalyani Regional Route"
+    "driver_id": "DRV-012",
+    "route_name": "Haringhata–Barasat Delivery Route",
+    "home_hub_id": "FAC-WB-002"
   },
   {
     "id": "TRK-013",
-    "registration_number": "WB-FIC-TRK-013",
-    "vehicle_type": "truck",
-    "Payload": 6000,
+    "registration_number": "WB-51-BC-0948",
+    "vehicle_type": "mini_truck",
+    "Payload": 2000,
     "status": "idle",
-    "driver_id": "DRV-012",
-    "route_name": "Uluberia Corridor Route"
+    "driver_id": "DRV-013",
+    "route_name": "Haringhata–Madhyamgram Route",
+    "home_hub_id": "FAC-WB-002"
   },
   {
     "id": "TRK-014",
-    "registration_number": "WB-FIC-TRK-014",
+    "registration_number": "WB-51-BD-8274",
     "vehicle_type": "van",
-    "Payload": 1200,
+    "Payload": 1500,
     "status": "garage",
-    "driver_id": null,
-    "route_name": null
+    "driver_id": "DRV-014",
+    "route_name": "Haringhata–Salt Lake Route",
+    "home_hub_id": "FAC-WB-002"
   },
   {
     "id": "TRK-015",
-    "registration_number": "WB-FIC-TRK-015",
+    "registration_number": "WB-12-CA-3391",
+    "vehicle_type": "mini_truck",
+    "Payload": 2500,
+    "status": "idle",
+    "driver_id": "DRV-015",
+    "route_name": "Uluberia–Howrah NH-16 Route",
+    "home_hub_id": "FAC-WB-003"
+  },
+  {
+    "id": "TRK-016",
+    "registration_number": "WB-12-CB-4067",
+    "vehicle_type": "van",
+    "Payload": 1500,
+    "status": "idle",
+    "driver_id": "DRV-016",
+    "route_name": "Uluberia–Tamluk Route",
+    "home_hub_id": "FAC-WB-003"
+  },
+  {
+    "id": "TRK-017",
+    "registration_number": "WB-12-CC-9125",
     "vehicle_type": "truck",
-    "Payload": 7500,
-    "status": "garage",
-    "driver_id": null,
-    "route_name": null
+    "Payload": 8000,
+    "status": "idle",
+    "driver_id": "DRV-017",
+    "route_name": "Uluberia–Haldia Corridor Route",
+    "home_hub_id": "FAC-WB-003"
+  },
+  {
+    "id": "TRK-018",
+    "registration_number": "WB-12-CD-1758",
+    "vehicle_type": "mini_truck",
+    "Payload": 2000,
+    "status": "idle",
+    "driver_id": "DRV-018",
+    "route_name": "Uluberia–Kharagpur Route",
+    "home_hub_id": "FAC-WB-003"
+  },
+  {
+    "id": "TRK-019",
+    "registration_number": "WB-37-DD-7849",
+    "vehicle_type": "truck",
+    "Payload": 9000,
+    "status": "idle",
+    "driver_id": "DRV-019",
+    "route_name": "Durgapur–Bankura Route",
+    "home_hub_id": "FAC-WB-004"
+  },
+  {
+    "id": "TRK-020",
+    "registration_number": "WB-37-DE-3062",
+    "vehicle_type": "mini_truck",
+    "Payload": 2500,
+    "status": "idle",
+    "driver_id": "DRV-020",
+    "route_name": "Asansol–Raniganj Delivery Route",
+    "home_hub_id": "FAC-WB-004"
+  },
+  {
+    "id": "TRK-021",
+    "registration_number": "WB-74-SC-8401",
+    "vehicle_type": "mini_truck",
+    "Payload": 2500,
+    "status": "idle",
+    "driver_id": "DRV-021",
+    "route_name": "Siliguri–Jalpaiguri Route",
+    "home_hub_id": "FAC-WB-005"
+  },
+  {
+    "id": "TRK-022",
+    "registration_number": "WB-74-SD-1635",
+    "vehicle_type": "truck",
+    "Payload": 8000,
+    "status": "idle",
+    "driver_id": "DRV-022",
+    "route_name": "Siliguri–Matigara Route",
+    "home_hub_id": "FAC-WB-005"
   }
 ]

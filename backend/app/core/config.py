@@ -29,6 +29,8 @@ class Settings:
     database_url: str
     migration_database_url: str
     routing_url: str
+    delivery_rate_per_km: float
+    priority_fee_rate: float
 
 
 DATA_SOURCE_ALIASES = {
@@ -85,4 +87,7 @@ def get_settings() -> Settings:
             "ROUTING_URL",
             "https://router.project-osrm.org/route/v1/driving",
         ).strip(),
+        # Delivery pricing: a flat rate per route kilometre, and the priority fee on top.
+        delivery_rate_per_km=float(os.getenv("DELIVERY_RATE_PER_KM", "8")),
+        priority_fee_rate=float(os.getenv("PRIORITY_FEE_RATE", "0.30")),
     )

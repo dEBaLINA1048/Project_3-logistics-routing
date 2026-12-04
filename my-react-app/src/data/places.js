@@ -2,6 +2,7 @@
 // This is the list of West Bengal towns the map can place, as [lat, lng], grouped by the kind of country they sit in.
 // A place name is matched if it contains one of these keys; longer keys are tried first.
 const PLACES = {
+  "kolkata central hub": { at: [22.5797, 88.4337], region: "urban" }, // Sector V, Salt Lake
   kolkata: { at: [22.5726, 88.3639], region: "urban" },
   howrah: { at: [22.5839, 88.3426], region: "urban" },
   "new town": { at: [22.5806, 88.4602], region: "urban" },

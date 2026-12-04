@@ -26,6 +26,26 @@ def test_plan_is_stored_and_announced(client: TestClient) -> None:
     assert [m["pref"] for m in state["messages"]] == ["balanced", "greenest"]
 
 
+def test_driver_choice_is_stored_and_announced(client: TestClient) -> None:
+    sent = client.post("/api/v1/driver-choice", json={"driver_id": "DRV-001", "pref": "greenest"})
+    assert sent.status_code == 201
+    assert sent.json()["from_driver"] is True
+    state = client.get("/api/v1/dispatch").json()
+    assert state["driver_choices"] == {"DRV-001": "greenest"}
+    assert state["plans"] == {"DRV-001": "greenest"}  # his pick stands until the control room assigns one
+    mine = client.get("/api/v1/dispatch", params={"driver_id": "DRV-001"}).json()
+    assert mine["driver_choices"] == {"DRV-001": "greenest"}
+    assert mine["messages"][0]["from_driver"] is True
+    assert mine["messages"][0]["read"] is True  # his own message is not unread for him
+    # A control-room assignment afterwards overrides the plan but keeps his pick.
+    client.post("/api/v1/plans", json={"driver_id": "DRV-001", "pref": "fastest"})
+    state = client.get("/api/v1/dispatch").json()
+    assert state["plans"] == {"DRV-001": "fastest"}
+    assert state["driver_choices"] == {"DRV-001": "greenest"}
+    assert client.post("/api/v1/driver-choice", json={"driver_id": "DRV-999", "pref": "fastest"}).status_code == 404
+    assert client.post("/api/v1/driver-choice", json={"driver_id": "DRV-001", "pref": "scenic"}).status_code == 422
+
+
 def test_unknown_driver_and_bad_option_are_rejected(client: TestClient) -> None:
     assert client.post("/api/v1/messages", json={"driver_id": "DRV-999", "text": "hi"}).status_code == 404
     assert client.post("/api/v1/plans", json={"driver_id": "DRV-001", "pref": "scenic"}).status_code == 422
@@ -45,10 +65,16 @@ def test_dispatch_in_sql(client: TestClient) -> None:
     store = DispatchStore(sessionmaker(bind=engine, expire_on_commit=False))
     store.add_message("DRV-001", text="first")
     store.set_plan("DRV-001", "greenest")
+    store.set_driver_choice("DRV-001", "balanced")
     store.mark_read("DRV-001")
     snap = store.snapshot("DRV-001")
     assert snap["plans"] == {"DRV-001": "greenest"}
-    assert [(m["text"], m["pref"], m["read"]) for m in snap["messages"]] == [(None, "greenest", True), ("first", None, True)]
+    assert snap["driver_choices"] == {"DRV-001": "balanced"}
+    assert [(m["text"], m["pref"], m["from_driver"]) for m in snap["messages"]] == [
+        (None, "balanced", True),
+        (None, "greenest", False),
+        ("first", None, False),
+    ]
     engine.dispose()
 
 

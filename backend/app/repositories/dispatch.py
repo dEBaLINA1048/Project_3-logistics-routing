@@ -20,6 +20,7 @@ def _message(record: MessageRecord) -> dict[str, Any]:
         "driver_id": record.driver_id,
         "text": record.text,
         "pref": record.pref,
+        "from_driver": record.from_driver,
         "created_at": record.created_at.replace(tzinfo=timezone.utc),
         "read": record.read,
     }
@@ -45,6 +46,7 @@ class DispatchStore:
         self._lock = Lock()
         self._messages: list[dict[str, Any]] = []
         self._plans: dict[str, str] = {}
+        self._driver_choices: dict[str, str] = {}
         self._deliveries: list[dict[str, Any]] = []
 
     def snapshot(self, driver_id: str | None = None) -> dict[str, Any]:
@@ -52,6 +54,7 @@ class DispatchStore:
             with self._lock:
                 messages = [m.copy() for m in self._messages if driver_id in (None, m["driver_id"])]
                 plans = {k: v for k, v in self._plans.items() if driver_id in (None, k)}
+                driver_choices = {k: v for k, v in self._driver_choices.items() if driver_id in (None, k)}
                 deliveries = [d.copy() for d in self._deliveries if driver_id in (None, d["driver_id"])]
         else:
             with self._sessions() as session:
@@ -64,11 +67,20 @@ class DispatchStore:
                 if driver_id is not None:
                     delivery_query = delivery_query.where(DeliveryRecord.driver_id == driver_id)
                 messages = [_message(m) for m in session.scalars(query)]
-                plans = {p.driver_id: p.pref for p in session.scalars(plan_query)}
+                plan_rows = list(session.scalars(plan_query))
+                plans = {p.driver_id: p.pref for p in plan_rows}
+                driver_choices = {
+                    p.driver_id: p.driver_pref for p in plan_rows if p.driver_pref
+                }
                 deliveries = [_delivery(d) for d in session.scalars(delivery_query)]
         messages.sort(key=lambda m: m["id"], reverse=True)
         deliveries.sort(key=lambda d: d["id"], reverse=True)
-        return {"messages": messages, "plans": plans, "deliveries": deliveries}
+        return {
+            "messages": messages,
+            "plans": plans,
+            "driver_choices": driver_choices,
+            "deliveries": deliveries,
+        }
 
     def add_delivery(self, trip_id: str, driver_id: str, parcel: int, pref: str, co2_saved_kg: float) -> dict[str, Any]:
         if self._sessions is None:
@@ -92,7 +104,13 @@ class DispatchStore:
             session.flush()
             return _delivery(record)
 
-    def add_message(self, driver_id: str, text: str | None = None, pref: str | None = None) -> dict[str, Any]:
+    def add_message(
+        self,
+        driver_id: str,
+        text: str | None = None,
+        pref: str | None = None,
+        from_driver: bool = False,
+    ) -> dict[str, Any]:
         if self._sessions is None:
             with self._lock:
                 message = {
@@ -100,13 +118,17 @@ class DispatchStore:
                     "driver_id": driver_id,
                     "text": text,
                     "pref": pref,
+                    "from_driver": from_driver,
                     "created_at": datetime.now(timezone.utc),
-                    "read": False,
+                    "read": from_driver,  # a driver's own message is not unread for him
                 }
                 self._messages.append(message)
                 return message.copy()
         with self._sessions.begin() as session:
-            record = MessageRecord(driver_id=driver_id, text=text, pref=pref, created_at=_now(), read=False)
+            record = MessageRecord(
+                driver_id=driver_id, text=text, pref=pref, from_driver=from_driver,
+                created_at=_now(), read=from_driver,
+            )
             session.add(record)
             session.flush()
             return _message(record)
@@ -134,3 +156,25 @@ class DispatchStore:
                 else:
                     record.pref, record.updated_at = pref, _now()
         return self.add_message(driver_id, pref=pref)
+
+    def set_driver_choice(self, driver_id: str, pref: str) -> dict[str, Any]:
+        """Record the route option the driver picked himself; the control room sees it as a message."""
+        if self._sessions is None:
+            with self._lock:
+                self._driver_choices[driver_id] = pref
+                # No control-room plan yet: his pick stands until one arrives.
+                self._plans.setdefault(driver_id, pref)
+        else:
+            with self._sessions.begin() as session:
+                record = session.get(RoutePlanRecord, driver_id)
+                if record is None:
+                    # No control-room plan yet: keep his pick until one arrives.
+                    session.add(
+                        RoutePlanRecord(
+                            driver_id=driver_id, pref=pref, driver_pref=pref,
+                            updated_at=_now(),
+                        )
+                    )
+                else:
+                    record.driver_pref, record.updated_at = pref, _now()
+        return self.add_message(driver_id, pref=pref, from_driver=True)
