@@ -26,6 +26,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
     if (driverChoice) setBal(STOPS[Math.max(PREFS.indexOf(driverChoice), 0)]);
   }
   const routes = useRoutes(trip, wt), data = routes?.options ? routes : null;
+  const orderRef = trip?.order?.order_id ?? (trip ? t.d(trip.route_name).split(":")[0] : "");
   const rec = recommendedPref(), recReason = recReasonKey(trip?.order?.priority);
 
   const pref = PREFS[bal < 34 ? 0 : bal < 67 ? 1 : 2];
@@ -61,6 +62,10 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
         {trip && <Status v={trip.status} />}
       </header>
 
+      {driverChoice && driverChoice !== rec && !choiceOpt && (
+        <p className="driver-chose" role="status" style={{ margin: "8px 16px" }}>{t("plan.notice", { name: first, r: t(`pref.${driverChoice}`), o: orderRef })}</p>
+      )}
+
       <nav className="seg">{TABS.map(([k, Icon]) => (
         <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
           <Icon size={15} />{t(`ptab.${k}`)}{k === "message" && mine.length > 0 && <span className="count">{mine.length}</span>}
@@ -79,7 +84,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
           <p className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)}</b> · {t(recReason)}</p>
           {driverChoice && choiceOpt && (
             <p className="driver-chose">
-              {t("plan.driverChose", { name, r: t(`pref.${driverChoice}`) })}
+              {driverChoice !== rec ? t("plan.notice", { name, r: t(`pref.${driverChoice}`), o: orderRef }) : t("plan.driverChose", { name, r: t(`pref.${driverChoice}`) })}
               {driverChoice !== rec && choiceMore && (choiceMore.m > 0 || choiceMore.c > 0) && <> ({t("plan.driverChoseMore", choiceMore)})</>}
             </p>
           )}

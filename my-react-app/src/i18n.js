@@ -271,6 +271,7 @@ const STRINGS = {
   "rec.priority": ["Priority delivery: the quickest road, and still the least fuel and CO₂.", "प्राथमिकता वाली डिलीवरी: सबसे तेज़ सड़क, और ईंधन व CO₂ भी सबसे कम।", "অগ্রাধিকারের ডেলিভারি: দ্রুততম রাস্তা, তেল ও CO₂-ও সবচেয়ে কম।"],
   "rec.normal": ["Best on time, fuel and CO₂ for this trip.", "इस यात्रा के लिए समय, ईंधन और CO₂ में सबसे अच्छा।", "এই যাত্রায় সময়, তেল ও CO₂-তে সেরা।"],
   "plan.driverChose": ["{name} chose {r}", "{name} ने {r} चुना", "{name} {r} বেছে নিয়েছেন"],
+  "plan.notice": ["{name} chose {r} instead of Optimised for {o}", "{name} ने {o} के लिए अनुकूलित की जगह {r} चुना", "{name} {o}-এর জন্য অপ্টিমাইজডের বদলে {r} বেছে নিয়েছেন"],
   "plan.driverChoseMore": ["+{m} min, +{f} L fuel, +{c} kg CO₂", "+{m} मिनट, +{f} L ईंधन, +{c} kg CO₂", "+{m} মিনিট, +{f} L তেল, +{c} kg CO₂"],
   "tag.time": ["Least time", "सबसे कम समय", "সবচেয়ে কম সময়"],
   "tag.fuel": ["Least fuel", "सबसे कम ईंधन", "সবচেয়ে কম তেল"],
