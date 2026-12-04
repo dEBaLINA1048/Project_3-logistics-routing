@@ -10,6 +10,7 @@ from app.api.v1.endpoints import orders as order_endpoints
 from app.db.models import TripRecord
 from app.db.postgres import sync_hubs_from_facilities
 from app.services import order_routing
+from app.services.geocoding import AddressGeocodingError, GeocoderUnavailableError
 from app.services.order_routing import RoadRouteUnavailableError
 
 
@@ -425,6 +426,12 @@ def test_invalid_address_does_not_create_order(
     mysql_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_hubs(mysql_client)
+    def not_found(_address: str) -> dict[str, object]:
+        raise AddressGeocodingError(
+            "Could not locate this address in West Bengal. Include the locality and city."
+        )
+
+    monkeypatch.setattr(order_endpoints, "resolve_customer_address", not_found)
     order_id = reserve_order_id(mysql_client)
 
     response = mysql_client.post(
@@ -439,6 +446,30 @@ def test_invalid_address_does_not_create_order(
     )
 
     assert response.status_code == 422
+    assert mysql_client.get("/api/orders").json() == []
+
+
+def test_geocoder_outage_does_not_create_order(
+    mysql_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_hubs(mysql_client)
+
+    def unavailable(_address: str) -> dict[str, object]:
+        raise GeocoderUnavailableError("The address lookup service is unavailable.")
+
+    monkeypatch.setattr(order_endpoints, "resolve_customer_address", unavailable)
+    response = mysql_client.post(
+        "/api/orders",
+        json={
+            "order_id": reserve_order_id(mysql_client),
+            "customer_name": "Geocoder Outage Customer",
+            "mobile_number": "9876543224",
+            "customer_address": "Unknown delivery address",
+            "priority": "URGENT",
+        },
+    )
+
+    assert response.status_code == 503
     assert mysql_client.get("/api/orders").json() == []
 
 

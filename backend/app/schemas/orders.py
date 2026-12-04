@@ -4,7 +4,7 @@ from datetime import datetime
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 OrderPriority = Literal["NORMAL", "URGENT", "HIGH", "CRITICAL"]
 OrderStatus = Literal["ASSIGNED", "IN_TRANSIT", "DELIVERED", "CANCELLED"]
@@ -21,8 +21,10 @@ class OrderCreate(BaseModel):
     customer_name: str = Field(min_length=1, max_length=120)
     mobile_number: str = Field(min_length=10, max_length=15)
     customer_address: str = Field(min_length=3, max_length=500)
-    # Id of the chosen catalogue address; when omitted, customer_address must match one exactly.
     address_id: str | None = Field(default=None, max_length=32)
+    osm_latitude: float | None = Field(default=None, ge=-90, le=90)
+    osm_longitude: float | None = Field(default=None, ge=-180, le=180)
+    osm_location_method: Literal["suggestion", "map_pin"] | None = None
     priority: OrderPriority = "NORMAL"
 
     @field_validator("mobile_number")
@@ -33,19 +35,29 @@ class OrderCreate(BaseModel):
             raise ValueError("mobile_number must contain 10 to 15 digits")
         return digits
 
+    @model_validator(mode="after")
+    def validate_osm_coordinates(self) -> "OrderCreate":
+        if (self.osm_latitude is None) != (self.osm_longitude is None):
+            raise ValueError("OSM latitude and longitude must be provided together")
+        if self.address_id and self.osm_latitude is not None:
+            raise ValueError("Choose either a catalogue address or an OpenStreetMap suggestion")
+        if (self.osm_latitude is None) != (self.osm_location_method is None):
+            raise ValueError("An OSM location method is required with selected coordinates")
+        return self
 
 class Address(BaseModel):
-    """One delivery address from the backend catalogue."""
+    """A catalogue address or a non-persisted OpenStreetMap suggestion."""
 
-    id: str
+    id: str | None = None
+    source: Literal["catalogue", "openstreetmap"] = "catalogue"
     name: str
     full_address: str
-    locality: str
-    city: str
-    district: str
-    pincode: str
-    latitude: float
-    longitude: float
+    locality: str = ""
+    city: str = ""
+    district: str = ""
+    pincode: str = ""
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class OrderStatusUpdate(BaseModel):

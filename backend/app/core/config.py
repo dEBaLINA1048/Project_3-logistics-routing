@@ -23,6 +23,7 @@ class Settings:
     postgres_database: str
     postgres_seed_demo_data: bool
     geocoder_user_agent: str
+    geocoder_url: str
     sqlite_path: str
     auto_migrate: bool
     database_url: str
@@ -70,6 +71,9 @@ def get_settings() -> Settings:
         in {"1", "true", "yes", "on"},
         geocoder_user_agent=os.getenv(
             "GEOCODER_USER_AGENT", "PrithibiRoute/1.0 (logistics order routing)"
+        ).strip(),
+        geocoder_url=os.getenv(
+            "GEOCODER_URL", "https://nominatim.openstreetmap.org/search"
         ).strip(),
         sqlite_path=os.getenv("SQLITE_PATH", "data/prithibiroute.sqlite").strip(),
         # Run the PostgreSQL migration at startup; for hosts with no shell (e.g. Render free plan).

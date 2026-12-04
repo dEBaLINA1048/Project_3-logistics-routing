@@ -57,7 +57,11 @@ export const deliverParcel = (trip_id, pref, co2_saved_kg) => request(`/api/v1/t
 // Customer orders. The backend reserves the order id, resolves the address against its catalogue,
 // assigns an available driver and truck, and routes the order via its hubs.
 export const getOrders = () => request("/api/orders");
-export const suggestAddresses = (q, signal) => request(`/api/addresses?q=${encodeURIComponent(q)}&limit=8`, undefined, { signal });
+export const suggestAddresses = (q, signal) => request(
+  `/api/addresses?q=${encodeURIComponent(q)}&limit=8`,
+  undefined,
+  { signal },
+);
 export const getHubs = () => request("/api/hubs");
 export async function placeOrder({ customer_name, mobile_number, address, priority }) {
   const { order_id } = await request("/api/orders/generate", {});
@@ -65,7 +69,14 @@ export async function placeOrder({ customer_name, mobile_number, address, priori
     return await request("/api/orders", {
       order_id, customer_name, mobile_number, priority,
       customer_address: address.full_address,
-      address_id: address.id,
+      ...(address.id ? { address_id: address.id } : {}),
+      ...(["openstreetmap", "map_pin"].includes(address.source) && Number.isFinite(address.latitude) && Number.isFinite(address.longitude)
+        ? {
+          osm_latitude: address.latitude,
+          osm_longitude: address.longitude,
+          osm_location_method: address.source === "map_pin" ? "map_pin" : "suggestion",
+        }
+        : {}),
     });
   } catch (e) {
     // Give the reserved id back so it isn't left dangling; the original error is what matters.

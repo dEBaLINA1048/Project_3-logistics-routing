@@ -66,17 +66,38 @@ The `/api/v1/facilities` endpoints manage West Bengal logistics locations across
 five network tiers: fulfilment centres, sort centres, delivery stations,
 neighbourhood partner hubs, and micro-fulfilment centres.
 
-## Customer orders and the address catalogue
+## Customer orders and delivery addresses
 
-Orders are placed only to addresses in the backend's address catalogue
-(`data/demo/addresses.json`, ~90 Kolkata/Howrah localities and towns near every
-hub; seeded into the `addresses` table by the migration and on startup). The
-frontend asks `GET /api/addresses?q=...` as the customer types ("Par" suggests
-"Park Circus" and "Park Street") and sends the chosen `address_id` with
-`POST /api/orders`. Text that is not exactly a catalogue address is rejected
-with 422, so no order has a vague location and no customer address is sent to
-an outside geocoder. To add delivery addresses, append entries to the JSON file
-with a new unique `id`; they are inserted the next time the API starts.
+The backend's address catalogue (`data/demo/addresses.json`) provides optional
+suggestions for common localities. It is not the delivery-area whitelist:
+customers can use a suggested address or submit a typed address that is not in
+the catalogue. Typed addresses are resolved at order submission through the
+Nominatim-compatible `GEOCODER_URL` (defaults to the public Nominatim search
+service), and only results inside the configured West Bengal bounds are
+accepted. The address text is sent to that geocoder; configure an approved or
+local service if customer-address privacy or provider policy requires it.
+
+Geocoded customer locations are saved with their order for order history and
+routing, but are not added to the static `addresses` catalogue. Mother Hub and
+Subhub locations remain managed through the facilities/hub catalog.
+
+The frontend asks `GET /api/addresses?q=...` for Photon autocomplete
+suggestions from OpenStreetMap while the customer types. This does not require
+a Google API key. Search results are restricted to India and filtered to
+West Bengal; the dropdown includes OpenStreetMap attribution. Search text is
+sent to the public Photon service while typing, so use a self-hosted Photon
+instance or another approved provider for higher-volume or privacy-sensitive
+deployments.
+
+Selecting a Photon suggestion sends its mapped coordinates with the order, so
+the backend does not need to look up that label a second time. For a typed
+address that has no suggestion, the backend tries the configured
+Nominatim-compatible `GEOCODER_URL`, then Photon. If neither can locate it, the
+customer can keep the typed label and click the delivery point on the map; the
+backend reverse-checks that pin is in West Bengal before routing. Configure
+`GEOCODER_URL` and `GEOCODER_USER_AGENT` in `backend/.env`. Resolved customer
+addresses and coordinates are saved with their orders, not added to the static
+address catalogue.
 
 Creating an order: `POST /api/orders/generate` reserves an order ID, then
 `POST /api/orders` picks the nearest Mother Hub, routes NORMAL orders through

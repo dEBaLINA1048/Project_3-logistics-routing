@@ -22,6 +22,12 @@ from app.db.models import (
 )
 from app.repositories.store import FleetStore
 from app.services.address_catalog import AddressNotFoundError, resolve_address
+from app.services.geocoding import (
+    AddressGeocodingError,
+    GeocoderUnavailableError,
+    resolve_customer_address,
+    resolve_openstreetmap_coordinates,
+)
 from app.services.order_trips import (
     ALLOWED_STATUS_CHANGES,
     finish_order_trip,
@@ -355,17 +361,32 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
                 detail="No available on-duty driver and idle truck are available.",
             )
 
-    # Only catalogue addresses are accepted, so the coordinates are exact and known.
     try:
-        address = resolve_address(
-            request.app.state.fleet_store.list_records("addresses"),
-            body.customer_address,
-            body.address_id,
-        )
+        address_records = request.app.state.fleet_store.list_records("addresses")
+        if body.address_id:
+            address = resolve_address(
+                address_records, body.customer_address, body.address_id
+            )
+        elif body.osm_latitude is not None and body.osm_longitude is not None:
+            address = resolve_openstreetmap_coordinates(
+                body.customer_address,
+                body.osm_latitude,
+                body.osm_longitude,
+                body.osm_location_method or "suggestion",
+            )
+        else:
+            try:
+                address = resolve_address(address_records, body.customer_address)
+            except AddressNotFoundError:
+                address = resolve_customer_address(body.customer_address)
     except AddressNotFoundError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except AddressGeocodingError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except GeocoderUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     customer = (address["latitude"], address["longitude"])
-    customer_address = address["full_address"]
+    customer_address = address.get("full_address", body.customer_address)
 
     with sessions() as session:
         mothers = session.scalars(

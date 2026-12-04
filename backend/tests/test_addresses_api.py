@@ -1,13 +1,20 @@
-"""Address suggestions, catalogue-only orders, and the delivery/tier-plan fixes."""
+"""Address suggestions, free-form order addresses, and delivery/tier-plan behavior."""
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.endpoints import addresses as address_endpoints
 from app.api.v1.endpoints import orders as order_endpoints
+from app.services import geocoding
 from app.services.address_catalog import (
     AddressNotFoundError,
     resolve_address,
     search_addresses,
+)
+from app.services.geocoding import (
+    AddressGeocodingError,
+    GeocoderUnavailableError,
 )
 from tests.test_orders_api import fake_road_routes, reserve_order_id, setup_hubs
 
@@ -39,7 +46,335 @@ def test_only_catalogue_addresses_resolve() -> None:
         resolve_address(CATALOGUE, "", "missing-id")
 
 
-def test_suggestion_endpoint_works_in_demo_mode(client: TestClient) -> None:
+def test_geocoder_uses_typed_address_and_returns_a_west_bengal_location(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, object], dict[str, str]]] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append((url, kwargs["params"], kwargs["headers"]))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json=[
+                {
+                    "lat": "22.5904",
+                    "lon": "88.3049",
+                    "display_name": "Mohishgot, Howrah, West Bengal, India",
+                    "address": {"state": "West Bengal", "country_code": "in"},
+                }
+            ],
+        )
+
+    monkeypatch.setenv("GEOCODER_URL", "https://geocoder.example/search")
+    monkeypatch.setenv("GEOCODER_USER_AGENT", "PrithibiRoute-test")
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    result = geocoding.geocode_address("Mohishgot, Kolkata")
+
+    assert result == {
+        "full_address": "Mohishgot, Howrah, West Bengal, India",
+        "latitude": 22.5904,
+        "longitude": 88.3049,
+    }
+    assert calls == [
+        (
+            "https://geocoder.example/search",
+            {
+                "q": "Mohishgot, Kolkata",
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "limit": 5,
+                "countrycodes": "in",
+            },
+            {"User-Agent": "PrithibiRoute-test"},
+        )
+    ]
+
+
+def test_openstreetmap_typeahead_is_bounded_and_west_bengal_filtered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append((url, kwargs["params"]))
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "features": [
+                    {
+                        "properties": {
+                            "name": "Jote Para",
+                            "district": "Matigara",
+                            "state": "West Bengal",
+                            "country": "India",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [88.375, 26.709]},
+                    },
+                    {
+                        "properties": {
+                            "name": "Jota",
+                            "state": "Jharkhand",
+                            "country": "India",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [86.062, 22.717]},
+                    },
+                    {
+                        "properties": {
+                            "name": "Outside West Bengal",
+                            "state": "West Bengal",
+                            "country": "India",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [90.0, 22.5]},
+                    },
+                    {
+                        "properties": {
+                            "name": "Unrelated University",
+                            "city": "Kolkata",
+                            "state": "West Bengal",
+                            "country": "India",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [88.4, 22.5]},
+                    },
+                    {
+                        "properties": {
+                            "name": "West Bengal",
+                            "type": "state",
+                            "state": "West Bengal",
+                            "country": "India",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [87.6, 22.9]},
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    result = geocoding.search_openstreetmap_places("Jote", limit=4)
+
+    assert result == [
+        {
+            "id": None,
+            "name": "Jote Para",
+            "full_address": "Jote Para, Matigara, West Bengal, India",
+            "source": "openstreetmap",
+            "locality": "",
+            "city": "",
+            "district": "Matigara",
+            "pincode": "",
+            "latitude": 26.709,
+            "longitude": 88.375,
+        }
+    ]
+    assert calls == [
+        (
+            geocoding.PHOTON_SEARCH_URL,
+            {
+                "q": "Jote, West Bengal, India",
+                "bbox": "85.5,21.5,89.9,27.5",
+                "countrycode": "IN",
+                "limit": 4,
+                "lang": "en",
+            },
+        )
+    ]
+
+
+def test_geocoder_rejects_locations_outside_west_bengal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_get(url: str, **_kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json=[
+                {
+                    "lat": "28.6139",
+                    "lon": "77.2090",
+                    "display_name": "New Delhi, India",
+                    "address": {"state": "Delhi", "country_code": "in"},
+                }
+            ],
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    with pytest.raises(AddressGeocodingError, match="West Bengal"):
+        geocoding.geocode_address("Some address")
+
+
+def test_geocoder_service_failure_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failed_get(url: str, **_kwargs: object) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        raise httpx.ConnectError("unavailable", request=request)
+
+    monkeypatch.setattr(geocoding.httpx, "get", failed_get)
+
+    with pytest.raises(GeocoderUnavailableError, match="unavailable"):
+        geocoding.geocode_address("Some address")
+
+
+def test_typed_address_falls_back_to_matching_photon_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def nominatim_miss(_address: str) -> dict[str, object]:
+        raise AddressGeocodingError("not found")
+
+    monkeypatch.setattr(geocoding, "geocode_address", nominatim_miss)
+    monkeypatch.setattr(
+        geocoding,
+        "search_openstreetmap_places",
+        lambda _query, limit: [
+            {
+                "full_address": "Jote Para, Matigara, West Bengal, India",
+                "latitude": 26.709,
+                "longitude": 88.375,
+            }
+        ][:limit],
+    )
+
+    assert geocoding.resolve_customer_address("Jote Para, Matigara") == {
+        "full_address": "Jote Para, Matigara, West Bengal, India",
+        "latitude": 26.709,
+        "longitude": 88.375,
+    }
+
+
+def test_selected_osm_coordinates_must_be_inside_west_bengal() -> None:
+    with pytest.raises(AddressGeocodingError, match="West Bengal"):
+        geocoding.resolve_openstreetmap_coordinates(
+            "Jote, West Bengal, India", 30.0, 88.0
+        )
+
+
+def test_map_pin_is_reverse_checked_to_be_in_west_bengal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append((url, kwargs["params"]))
+        payload = (
+            {
+                "features": [
+                    {
+                        "properties": {
+                            "state": "West Bengal",
+                            "countrycode": "IN",
+                        }
+                    }
+                ]
+            }
+            if url == geocoding.PHOTON_REVERSE_URL
+            else {
+                "features": [
+                    {
+                        "properties": {
+                            "name": "Paschim Medinipur",
+                            "state": "West Bengal",
+                            "countrycode": "IN",
+                            "extent": [87.0535, 22.9552, 87.8928, 21.765],
+                        }
+                    }
+                ]
+            }
+        )
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json=payload,
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    assert geocoding.resolve_openstreetmap_coordinates(
+        "Joteghanashyama, Paschim Medinipur, 721153",
+        22.36,
+        87.41,
+        "map_pin",
+    ) == {
+        "full_address": "Joteghanashyama, Paschim Medinipur, 721153",
+        "latitude": 22.36,
+        "longitude": 87.41,
+    }
+    assert calls == [
+        (
+            geocoding.PHOTON_REVERSE_URL,
+            {"lat": 22.36, "lon": 87.41, "lang": "en"},
+        ),
+        (
+            geocoding.PHOTON_SEARCH_URL,
+            {
+                "q": "Paschim Medinipur, West Bengal, India",
+                "bbox": "85.5,21.5,89.9,27.5",
+                "countrycode": "IN",
+                "limit": 10,
+                "lang": "en",
+            },
+        ),
+    ]
+
+
+def test_map_pin_outside_address_area_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        payload = (
+            {
+                "features": [
+                    {
+                        "properties": {
+                            "state": "West Bengal",
+                            "countrycode": "IN",
+                        }
+                    }
+                ]
+            }
+            if url == geocoding.PHOTON_REVERSE_URL
+            else {
+                "features": [
+                    {
+                        "properties": {
+                            "name": "Paschim Medinipur",
+                            "state": "West Bengal",
+                            "countrycode": "IN",
+                            "extent": [87.0535, 22.9552, 87.8928, 21.765],
+                        }
+                    }
+                ]
+            }
+        )
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json=payload,
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    with pytest.raises(AddressGeocodingError, match="outside Paschim Medinipur"):
+        geocoding.resolve_openstreetmap_coordinates(
+            "Joteghanashyama, Paschim Medinipur, 721153",
+            22.5475,
+            88.3636,
+            "map_pin",
+        )
+
+
+def test_suggestion_endpoint_works_in_demo_mode(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(address_endpoints, "search_openstreetmap_places", lambda *_args: [])
     response = client.get("/api/addresses", params={"q": "Par"})
     assert response.status_code == 200
     suggestions = response.json()
@@ -51,12 +386,49 @@ def test_suggestion_endpoint_works_in_demo_mode(client: TestClient) -> None:
     assert client.get("/api/addresses/ADDR-NOPE").status_code == 404
 
 
+def test_typeahead_endpoint_returns_osm_suggestions_without_catalogue_insert(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    addresses_before = len(
+        client.app.state.fleet_store.list_records("addresses")
+    )
+    monkeypatch.setattr(
+        address_endpoints,
+        "search_openstreetmap_places",
+        lambda query, limit: [
+            {
+                "id": None,
+                "source": "openstreetmap",
+                "name": query,
+                "full_address": f"{query}, Matigara, West Bengal, India",
+                "district": "Matigara",
+                "latitude": 26.709,
+                "longitude": 88.375,
+            }
+        ][:limit],
+    )
+
+    response = client.get("/api/addresses", params={"q": "Jote"})
+
+    assert response.status_code == 200
+    suggestion = response.json()[0]
+    assert suggestion["id"] is None
+    assert suggestion["source"] == "openstreetmap"
+    assert suggestion["full_address"] == "Jote, Matigara, West Bengal, India"
+    assert suggestion["latitude"] == 26.709
+    assert len(client.app.state.fleet_store.list_records("addresses")) == addresses_before
+
+
 def test_order_uses_catalogue_coordinates_and_full_address(
     mysql_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, _, driver_id, _ = setup_hubs(mysql_client)
     monkeypatch.setattr(order_endpoints, "road_routes", fake_road_routes)
-    park_street = mysql_client.get("/api/addresses", params={"q": "Park Street"}).json()[0]
+    park_street = next(
+        record
+        for record in mysql_client.app.state.fleet_store.list_records("addresses")
+        if record["name"] == "Park Street"
+    )
 
     response = mysql_client.post(
         "/api/orders",
@@ -81,6 +453,44 @@ def test_order_uses_catalogue_coordinates_and_full_address(
     assert order["assigned_driver_id"] == driver_id
     assert order["mobile_number"] == "9876543222"
     assert order["order_status"] == "ASSIGNED"
+
+
+def test_order_accepts_selected_osm_place_without_adding_it_to_catalogue(
+    mysql_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_hubs(mysql_client)
+    monkeypatch.setattr(order_endpoints, "road_routes", fake_road_routes)
+    monkeypatch.setattr(
+        order_endpoints,
+        "resolve_customer_address",
+        lambda _address: (_ for _ in ()).throw(
+            AssertionError("Selected OSM coordinates should be used directly.")
+        ),
+    )
+
+    response = mysql_client.post(
+        "/api/orders",
+        json={
+            "order_id": reserve_order_id(mysql_client),
+            "customer_name": "Free-form Address Customer",
+            "mobile_number": "9876543223",
+            "customer_address": "Jote Para, Matigara, West Bengal, India",
+            "osm_latitude": 26.709,
+            "osm_longitude": 88.375,
+            "osm_location_method": "suggestion",
+            "priority": "URGENT",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    order = response.json()
+    assert order["customer_address"] == "Jote Para, Matigara, West Bengal, India"
+    assert (order["customer_latitude"], order["customer_longitude"]) == (
+        26.709,
+        88.375,
+    )
+    addresses = mysql_client.app.state.fleet_store.list_records("addresses")
+    assert not any("Jote Para" in item["full_address"] for item in addresses)
 
 
 def test_delivery_assignment_uses_an_idle_truck_not_one_on_the_road(
