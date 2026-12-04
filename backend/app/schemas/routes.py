@@ -211,3 +211,22 @@ class RouteOptimizationResponse(BaseModel):
     destination: str
     selected_preference: OptimizationPreference
     optimized_route: RouteMetrics
+
+
+class NetworkAlternativeRoute(BaseModel):
+    """One genuinely different road route over the imported OSM graph."""
+
+    preference: str
+    distance_km: float
+    posted_speed_travel_time_minutes: float
+    geometry: list[list[float]]
+
+
+class NetworkAlternativesResponse(BaseModel):
+    """Up to three different road routes between the same coordinates."""
+
+    is_mock: bool
+    notice: str
+    source: str
+    destination: str
+    routes: list[NetworkAlternativeRoute]

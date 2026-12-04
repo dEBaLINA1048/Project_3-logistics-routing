@@ -1,35 +1,64 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { CircleCheck, Clock, LoaderCircle, Map as MapIcon, MapPin, PackagePlus, Phone, Route, Truck, User, Warehouse, X } from "lucide-react";
+import { CircleCheck, Clock, IndianRupee, LoaderCircle, LocateFixed, Map as MapIcon, MapPin, PackagePlus, Phone, Route, Truck, User, Warehouse, X } from "lucide-react";
 import OrderMap from "./OrderMap";
 import TableTools from "./TableTools";
 import { Title } from "./ui";
-import { suggestAddresses } from "../api";
+import { suggestAddresses, reverseAddress, getFacilities, quoteOrder } from "../api";
+import { recommendedPref } from "../hooks";
 import { useT } from "../i18n";
 
 // "Priority" is sent to the backend as URGENT (direct from the mother hub, no sub-hub).
 const PRIORITIES = ["NORMAL", "URGENT"];
-const STATUSES = ["ASSIGNED", "IN_TRANSIT", "DELIVERED", "CANCELLED"];
+// The control room does not track "in transit": an order is Assigned until it is Delivered (or Cancelled).
+const displayStatus = (o) => (o.order_status === "IN_TRANSIT" ? "ASSIGNED" : o.order_status);
+const STATUSES = ["ASSIGNED", "DELIVERED", "CANCELLED"];
 const TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
-const NEXT = { ASSIGNED: ["IN_TRANSIT", "ord.start"], IN_TRANSIT: ["DELIVERED", "ord.deliver"] };
+const NEXT = { ASSIGNED: ["DELIVERED", "ord.deliver"] }; // the driver starts deliveries; the control room only watches
 const digits = (s) => s.replace(/\D/g, "");
 const matches = (q, ...fields) => !q || fields.some((f) => f && String(f).toLowerCase().includes(q));
 const time = (iso) => new Date(iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 // The customer section: enter name, phone and address, press Generate, and the backend creates the order
 // (its id, the assigned driver and truck, and the road route). Each order then appears as a card below.
-export default function OrdersPanel({ orders, place, setStatus, plan }) {
+export default function OrdersPanel({ orders, place, setStatus, plan, driverChoices = {} }) {
   const t = useT();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState(null); // a catalogue result or free-form address
   const [priority, setPriority] = useState("NORMAL");
+  const [landmark, setLandmark] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [addressDraft, setAddressDraft] = useState("");
   const [suggest, setSuggest] = useState(NO_SUGGEST);
   const [shown, setShown] = useState(null); // order id drawn on the map
+  const [pinning, setPinning] = useState(false); // a map click is being looked up
+  const [pinMode, setPinMode] = useState(false); // the customer was asked to tap their exact spot
+  const [hubs, setHubs] = useState([]); // mother hubs, marked on the map for orientation
+  const mapWrapRef = useRef(null);
+  useEffect(() => {
+    getFacilities().then((f) => setHubs(f.filter((x) => x.tier === 1 && Number.isFinite(x.latitude))), () => {});
+  }, []);
+  const [quote, setQuote] = useState(null); // backend price preview for the form
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const quoteCtl = useRef(null);
   const [fresh, setFresh] = useState(null); // order id just created, highlighted
   const [query, setQuery] = useState("");
+  // Once the delivery location is known (a suggestion, a catalogue address, or a map pin), ask the
+  // backend what the order would cost; changing the priority re-quotes since the route changes.
+  useEffect(() => {
+    quoteCtl.current?.abort();
+    if (!address) return undefined;
+    const c = (quoteCtl.current = new AbortController());
+    const timer = setTimeout(() => {
+      setQuoteBusy(true);
+      quoteOrder({ address, priority, landmark, signal: c.signal }).then(
+        (q) => { setQuote(q); setQuoteBusy(false); },
+        (e) => { if (e.name !== "AbortError") { setQuote(null); setQuoteBusy(false); } },
+      );
+    }, 350);
+    return () => { clearTimeout(timer); c.abort(); };
+  }, [address, priority, landmark]);
   const [only, setOnly] = useState("all");
   const [formKey, setFormKey] = useState(0); // bumped after each order so the address box starts empty
 
@@ -37,41 +66,50 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
   const ready = name.trim() && phoneOk && address && !busy;
   const typing = !address && suggest.list.length > 0; // suggestions take over the map while typing (even once the dropdown closes)
   const mapOrder = typing ? null : orders.find((o) => o.order_id === shown);
-  const canPinOnMap = !mapOrder && !(
-    address && Number.isFinite(address.latitude) && Number.isFinite(address.longitude)
-  );
+  // The order's map shows one route: the recommended one until its driver picks his own, then his pick.
+  const mapPref = mapOrder ? (driverChoices[mapOrder.assigned_driver_id] ?? recommendedPref()) : null;
+  // While an order's route is on the map, clicks belong to the map (pan/zoom), not to pinning.
+  const canPinOnMap = !mapOrder && !pinning;
 
+  // A click on the map drops (or moves) the pin, and the backend fills the address box
+  // with the nearest place OpenStreetMap knows there (reverse geocoding). Without a
+  // reachable lookup service the typed address is kept with the pinned coordinates.
   const pinAddressOnMap = ({ latitude, longitude }) => {
-    const full_address = (address?.full_address || addressDraft).trim();
-    if (full_address.length < 3) {
-      setError(t("ord.pinAddressFirst"));
-      return;
-    }
-    setError(null);
-    setAddress({
-      id: null,
-      source: "map_pin",
-      name: full_address,
-      full_address,
-      latitude,
-      longitude,
-    });
-    setSuggest(NO_SUGGEST);
-    setShown(null);
+    setPinning(true); setError(null);
+    reverseAddress(latitude, longitude).then((a) => {
+      setAddress(a); setAddressDraft(a.full_address);
+      setSuggest(NO_SUGGEST); setShown(null);
+    }, (err) => {
+      const full_address = (address?.full_address || addressDraft).trim();
+      if ((err.status === 503 || err.message === "offline") && full_address.length >= 3) {
+        setAddress({ id: null, source: "map_pin", name: full_address, full_address, latitude, longitude });
+        setSuggest(NO_SUGGEST); setShown(null);
+      } else {
+        setError(err.message === "offline" ? t("load.offline") : err.message);
+      }
+    }).finally(() => { setPinning(false); setPinMode(false); });
+  };
+
+  // "Pin my location on the map" closes the list and brings the map into view so the
+  // customer can tap the exact spot (useful for villages the search cannot find).
+  const startPinMode = () => {
+    setSuggest((x) => ({ ...x, open: false }));
+    setPinMode(true);
+    mapWrapRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
   const submit = (e) => {
     e.preventDefault();
     if (!ready) return;
     setBusy(true); setError(null);
-    place({ customer_name: name.trim(), mobile_number: digits(phone), address, priority }).then((o) => {
+    place({ customer_name: name.trim(), mobile_number: digits(phone), address, priority, landmark }).then((o) => {
       setFresh(o.order_id); setShown(o.order_id); setAddressDraft("");
-      setName(""); setPhone(""); setAddress(null); setPriority("NORMAL"); setFormKey((k) => k + 1); setSuggest(NO_SUGGEST);
+      setName(""); setPhone(""); setAddress(null); setLandmark(""); setPriority("NORMAL"); setFormKey((k) => k + 1); setSuggest(NO_SUGGEST); setQuote(null);
     }, (err) => setError(err.message === "offline" ? t("load.offline") : err.message)).finally(() => setBusy(false));
   };
 
   const q = query.trim().toLowerCase();
-  const list = orders.filter((o) => (only === "all" || o.order_status === only)
+  const list = orders.filter((o) => (only === "all" || displayStatus(o) === only)
     && matches(q, o.order_id, o.customer_name, o.mobile_number, o.customer_address, o.assigned_driver_name, o.assigned_driver_id, o.assigned_truck_registration_number));
 
   return (<div className="orders-tab">
@@ -86,20 +124,34 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder={t("auth.phonePh")} maxLength={14} autoComplete="off" required aria-invalid={phone && !phoneOk ? true : undefined} />
             {phone && !phoneOk && <small className="err">{t("ord.badPhone")}</small>}
           </label>
-          <AddressBox key={formKey} value={address} onPick={(a) => { setAddress(a); setShown(null); }} onDraftChange={setAddressDraft} {...{ suggest, setSuggest }} />
+          <AddressBox key={formKey} value={address} onPick={(a) => { setAddress(a); setQuote(null); setShown(null); }} onDraftChange={setAddressDraft} onPinMode={startPinMode} {...{ suggest, setSuggest }} />
+          <label className="field"><span>{t("ord.landmark")}</span>
+            <input value={landmark} onChange={(e) => setLandmark(e.target.value)} placeholder={t("ord.landmarkPh")} maxLength={200} autoComplete="off" />
+          </label>
           <div className="field"><span>{t("ord.priority")}</span>
             <div className="chips filter" role="radiogroup" aria-label={t("ord.priority")}>
               {PRIORITIES.map((p) => <button key={p} type="button" role="radio" aria-checked={priority === p} className={priority === p ? "on" : ""} onClick={() => setPriority(p)}>{t(`prio.${p}`)}</button>)}
             </div>
-            <small>{t(priority === "NORMAL" ? "ord.viaSub" : "ord.direct")}</small>
           </div>
+          {quote && !quoteBusy ? (
+            <div className="price-box" aria-live="polite">
+              <div className="price-row"><span>{t("ord.delivery")}</span><b>{t("rs", { n: Math.round(quote.delivery_charge) })}</b></div>
+              {quote.priority_fee > 0 && (
+                <div className="price-row"><span>{t("ord.prioFee", { p: quote.delivery_charge ? Math.round((quote.priority_fee / quote.delivery_charge) * 100) : 0 })}</span><b>{t("rs", { n: Math.round(quote.priority_fee) })}</b></div>
+              )}
+              <div className="price-row total"><span>{t("ord.total")}</span><b>{t("rs", { n: Math.round(quote.total_charge) })}</b></div>
+              <small>{t("km", { n: quote.route_distance_km.toFixed(1) })}</small>
+            </div>
+          ) : quoteBusy ? (
+            <div className="price-box"><small className="api-note"><LoaderCircle size={13} className="spin" />{t("ord.quoting")}</small></div>
+          ) : null}
           <button className="btn block" disabled={!ready}>
             {busy ? <><LoaderCircle size={16} className="spin" />{t("ord.generating")}</> : <><PackagePlus size={16} />{t("ord.generate")}</>}
           </button>
           {error && <p className="api-note" role="alert">{error}</p>}
         </form>
-        <OrderMap suggestions={typing ? suggest.list : []} active={suggest.active} picked={address} order={mapOrder}
-          onPick={(a) => { setAddress(a); setShown(null); setSuggest(NO_SUGGEST); }}
+        <OrderMap suggestions={typing ? suggest.list : []} active={suggest.active} picked={address} order={mapOrder} pref={mapPref} locating={pinning} pinMode={pinMode && canPinOnMap} wrapRef={mapWrapRef} hubs={hubs}
+          onPick={(a) => { setAddress(a); setQuote(null); setShown(null); setSuggest(NO_SUGGEST); }}
           onSelectLocation={canPinOnMap ? pinAddressOnMap : undefined} />
       </div>
     </div>
@@ -107,7 +159,7 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
     <div className="card">
       <Title right={<span className="tag gold">{t("ord.count", { n: orders.length })}</span>}>{t("ord.madeTitle")}</Title>
       <TableTools {...{ query, setQuery, placeholder: t("search.orders"), value: only, setValue: setOnly }}
-        filters={[["all", t("all"), orders.length], ...STATUSES.map((k) => [k, t(`ost.${k}`), orders.filter((o) => o.order_status === k).length])]} />
+        filters={[["all", t("all"), orders.length], ...STATUSES.map((k) => [k, t(`ost.${k}`), orders.filter((o) => displayStatus(o) === k).length])]} />
       {list.length ? (
         <div className="order-cards">{list.map((o) => (
           <OrderCard key={o.order_id} o={o} fresh={o.order_id === fresh} onMap={o.order_id === shown}
@@ -122,7 +174,7 @@ export default function OrdersPanel({ orders, place, setStatus, plan }) {
 // The suggestion list lives in the parent so the map can show the same addresses.
 const NO_SUGGEST = { list: [], active: -1, open: false, state: "idle", error: "" }; // state: idle | loading | done | error
 
-function AddressBox({ value, onPick, onDraftChange, suggest, setSuggest }) {
+function AddressBox({ value, onPick, onDraftChange, onPinMode, suggest, setSuggest }) {
   const t = useT();
   const id = useId();
   const [text, setText] = useState("");
@@ -197,6 +249,11 @@ function AddressBox({ value, onPick, onDraftChange, suggest, setSuggest }) {
             </li>
           ))}
           {list.some((a) => a.source === "openstreetmap") && <li className="osm-attribution" translate="no">© OpenStreetMap contributors · Photon</li>}
+          <li className="addr-none">
+            <button type="button" className="addr-use" onMouseDown={(e) => e.preventDefault()} onClick={onPinMode}>
+              <LocateFixed size={14} />{t("ord.pinOnMap")}
+            </button>
+          </li>
           {(state === "done" || state === "error") && text.trim().length >= 3 && <li className="addr-none">
             <button type="button" className="addr-use" onMouseDown={(e) => e.preventDefault()} onClick={selectTypedAddress}>
               <MapPin size={14} />{t("ord.useTyped", { q: text.trim() })}
@@ -222,11 +279,12 @@ function OrderCard({ o, fresh, onMap, show, setStatus, plan }) {
     setBusy(true); setFailed(false);
     setStatus(o.order_id, status).then(() => status === "IN_TRANSIT" && plan?.(o.assigned_driver_id), () => setFailed(true)).finally(() => setBusy(false));
   };
-  const next = NEXT[o.order_status];
+  const st = displayStatus(o);
+  const next = NEXT[st];
   return (
     <article className={`order-card ${fresh ? "fresh" : ""} ${onMap ? "on-map" : ""}`}>
       {fresh && <p className="order-ok"><CircleCheck size={16} />{t("ord.done")}</p>}
-      <div className="order-id"><b>{o.order_id}</b><span className={`tag ${TONE[o.order_status] ?? ""}`}>{t(`ost.${o.order_status}`)}</span></div>
+      <div className="order-id"><b>{o.order_id}</b><span className={`tag ${TONE[st] ?? ""}`}>{t(`ost.${st}`)}</span></div>
       <small>{time(o.created_at)} · {t(`prio.${o.priority}`)}</small>
       <ul className="order-info">
         <li><User size={13} /><b>{o.customer_name}</b></li>
@@ -241,6 +299,9 @@ function OrderCard({ o, fresh, onMap, show, setStatus, plan }) {
       <ul className="order-info">
         <li><Warehouse size={13} />{t.d([o.mother_hub_name, o.subhub_name].filter(Boolean).join(" → "))}</li>
         <li><Clock size={13} />{t("km", { n: o.route_distance_km.toFixed(1) })} · {t("min", { n: Math.round(o.estimated_travel_time_minutes) })}</li>
+        {o.total_charge > 0 && (
+          <li><IndianRupee size={13} /><span><b>{t("rs", { n: Math.round(o.total_charge) })}</b>{" · "}{t("ord.delivery")} {t("rs", { n: Math.round(o.delivery_charge) })}{o.priority_fee > 0 ? ` + ${t("ord.prioFee", { p: o.delivery_charge ? Math.round((o.priority_fee / o.delivery_charge) * 100) : 0 })} ${t("rs", { n: Math.round(o.priority_fee) })}` : ""}</span></li>
+        )}
       </ul>
       <div className="order-actions">
         <button type="button" className="ghost-btn" onClick={show} aria-pressed={onMap}><MapIcon size={13} />{t(onMap ? "ord.onMap" : "ord.showMap")}</button>

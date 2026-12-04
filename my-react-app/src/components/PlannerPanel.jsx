@@ -1,28 +1,44 @@
 import { useState } from "react";
-import { Check, CheckCheck, Clock, Fuel, Leaf, MessageSquare, Package, Route, Ruler, Send, Star } from "lucide-react";
-import { PREFS, option, useRoutes } from "../hooks";
+import { Check, CheckCheck, Clock, Fuel, Leaf, MessageSquare, Navigation, Package, Route, Ruler, Send, Star } from "lucide-react";
+import { PREFS, option, recReasonKey, recommendedPref, useRoutes } from "../hooks";
+import DeliveryView from "./DeliveryView";
+import { currentOrder } from "../orderRoute";
 import RouteMap from "./RouteMap";
 import { Status, Region } from "./ui";
 import { regionOf } from "../data/places";
 import { useT, noteText, noteTime } from "../i18n";
 
 const STOPS = [0, 50, 100];
-const TABS = [["route", Route], ["message", MessageSquare], ["deliveries", Package]];
+const TABS = [["route", Route], ["delivery", Navigation], ["message", MessageSquare], ["deliveries", Package]];
 
 // Route planning for one driver, shown beside the fleet table on the overview.
 // `trip` and `truck` come from the backend and may be missing (an off-duty driver has neither).
-export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, assignPlan, notes, sendNote }) {
+export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driverChoice, assignPlan, notes, sendNote, orders = [] }) {
   const t = useT();
   const name = t.d(wd.name), first = name.split(" ")[0];
   const [tab, setTab] = useState("route");
-  const [bal, setBal] = useState(STOPS[Math.max(PREFS.indexOf(plan), 0)]);
+  const [bal, setBal] = useState(STOPS[Math.max(PREFS.indexOf(driverChoice ?? plan), 0)]);
   const [msg, setMsg] = useState("");
+  // The slider follows the driver's own pick when it arrives or changes (adjust-during-render, not an effect).
+  const [prevChoice, setPrevChoice] = useState(driverChoice);
+  if (driverChoice !== prevChoice) {
+    setPrevChoice(driverChoice);
+    if (driverChoice) setBal(STOPS[Math.max(PREFS.indexOf(driverChoice), 0)]);
+  }
   const routes = useRoutes(trip, wt), data = routes?.options ? routes : null;
+  const rec = recommendedPref(), recReason = recReasonKey(trip?.order?.priority);
 
   const pref = PREFS[bal < 34 ? 0 : bal < 67 ? 1 : 2];
   const pick = data && option(data, pref), base = data && option(data, PREFS[0]);
-  const dMin = pick && pick.min - base.min, dCo = pick && Math.round(((base.co2 - pick.co2) / base.co2) * 100);
-  const dFuel = pick && +(base.fuel - pick.fuel).toFixed(base.fuel < 10 ? 2 : 1), dKm = pick && +(pick.km - base.km).toFixed(1);
+  const sameRoad = pick && base && pick.line === base.line;
+  const dMin = pick && pick.min - base.min, dCo2 = pick && +(pick.co2 - base.co2).toFixed(base.co2 < 10 ? 2 : 1);
+  const dFuel = pick && +(pick.fuel - base.fuel).toFixed(base.fuel < 10 ? 2 : 1), dKm = pick && +(pick.km - base.km).toFixed(1);
+  const choiceOpt = data && driverChoice ? option(data, driverChoice) : null;
+  const choiceMore = choiceOpt && base && {
+    m: choiceOpt.min - base.min,
+    f: +(choiceOpt.fuel - base.fuel).toFixed(base.fuel < 10 ? 2 : 1),
+    c: +(choiceOpt.co2 - base.co2).toFixed(base.co2 < 10 ? 2 : 1),
+  };
   const mine = notes.filter((n) => n.driver_id === wd.id);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -52,19 +68,30 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, assign
       ))}</nav>
 
       <div className="planner-body">
+        {tab === "delivery" && (
+          <DeliveryView bare order={currentOrder(orders.filter((o) => o.assigned_driver_id === wd.id))} />
+        )}
         {tab === "route" && (!trip || !wt ? <p className="empty">{t("noTrip", { name })}</p> : (<>
           <p className="current"><small>{t("who.current")}</small><b>{t.d(trip.route_name)}</b><Region v={regionOf(trip)} /><span>{t.d(trip.source)} → {t.d(trip.destination)}</span></p>
           <div className="ends"><span>{t("ends.fast")}</span><span>{t("ends.green")}</span></div>
           <input type="range" min="0" max="100" value={bal} onChange={(e) => setBal(+e.target.value)} aria-label={`${t("ends.fast")} – ${t("ends.green")}`} />
-          <div className="chips">{PREFS.map((p, i) => <button key={p} className={pref === p ? "on" : ""} onClick={() => setBal(STOPS[i])}>{t(`pref.${p}`)}</button>)}</div>
-          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : t("ask.save", { p: dCo, m: dMin })}</h3>}
-          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} />
+          <div className="chips">{PREFS.map((p, i) => <button key={p} className={pref === p ? "on" : ""} onClick={() => setBal(STOPS[i])}>{t(`pref.${p}`)}{p === rec && <span className="rec-star" title={t(recReason)}> ★</span>}</button>)}</div>
+          <p className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)}</b> · {t(recReason)}</p>
+          {driverChoice && choiceOpt && (
+            <p className="driver-chose">
+              {t("plan.driverChose", { name, r: t(`pref.${driverChoice}`) })}
+              {driverChoice !== rec && choiceMore && (choiceMore.m > 0 || choiceMore.c > 0) && <> ({t("plan.driverChoseMore", choiceMore)})</>}
+            </p>
+          )}
+          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : t("ask.save", { c: dCo2, f: dFuel, m: dMin })}</h3>}
+          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big />
+          {pick && <p className="opt-note"><b>{t("opt.mark")}</b> {sameRoad && pick.pref !== base.pref ? t("opt.same") : pick.pref === base.pref ? t("opt.fastest") : t("opt.saves", { n: t(`pref.${pick.pref}`), c: dCo2, f: dFuel, m: dMin })}</p>}
           {!data && <p className="empty">{t(routes ? "map.via.loading" : "map.unknown")}</p>}
           {pick && (<>
             <div className="metrics four">
-              <div><small><Clock size={13} />{t("m.time")}</small><b>{t("min", { n: pick.min })}</b><span>{dMin ? t("plusMin", { n: dMin }) : t("baseline")}</span></div>
-              <div><small><Leaf size={13} />{t("m.co2")}</small><b>{t("kg", { n: pick.co2 })}</b><span>{dCo ? `−${dCo}%` : t("baseline")}</span></div>
-              <div><small><Fuel size={13} />{t("why.fuel")}</small><b>{t("lit", { n: pick.fuel })}</b><span>{dFuel ? `−${t("lit", { n: dFuel })}` : t("baseline")}</span></div>
+              <div><small><Clock size={13} />{t("m.time")}</small><b>{t("min", { n: pick.min })}</b><span>{dMin ? t("plusMin", { n: dMin }) : t("tag.time")}</span></div>
+              <div><small><Leaf size={13} />{t("m.co2")}</small><b>{t("kg", { n: pick.co2 })}</b><span>{dCo2 ? `+${dCo2}` : t("tag.co2")}</span></div>
+              <div><small><Fuel size={13} />{t("why.fuel")}</small><b>{t("lit", { n: pick.fuel })}</b><span>{dFuel ? `+${dFuel}` : t("tag.fuel")}</span></div>
               <div><small><Ruler size={13} />{t("why.dist")}</small><b>{t("km", { n: pick.km })}</b><span>{dKm ? t("moreKm", { n: dKm }) : t("baseline")}</span></div>
             </div>
           </>)}
@@ -78,7 +105,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, assign
           <h4 className="sub-h">{t("sent")}</h4>
           {mine.length
             ? <ul className="log">{mine.map((n) => (
-              <li key={n.id}><small>{noteTime(n)}<span className={`seen ${n.read ? "on" : ""}`}>{n.read ? <CheckCheck size={14} /> : <Check size={14} />}{t(n.read ? "msg.read" : "msg.sent")}</span></small>{noteText(n, t)}</li>
+              <li key={n.id}><small>{noteTime(n)}<span className={`seen ${n.read ? "on" : ""}`}>{n.read ? <CheckCheck size={14} /> : <Check size={14} />}{t(n.read ? "msg.read" : "msg.sent")}</span></small>{noteText(n, t, name)}</li>
             ))}</ul>
             : <p className="empty">{t("noMsgs")}</p>}
         </>)}

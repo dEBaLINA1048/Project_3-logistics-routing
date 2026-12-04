@@ -2,15 +2,30 @@
 
 import math
 import re
+import threading
+import time
 from typing import Any
 
 import httpx
 
 from app.core.config import get_settings
+from app.services.pincodes import extract_pincode, pincode_point
 
 WEST_BENGAL_BOUNDS = (21.5, 85.5, 27.5, 89.9)
+# Photon suggestions are biased towards Kolkata so West Bengal places rank first.
+KOLKATA_BIAS = (22.5726, 88.3639)
+# Results at these levels are a whole state/district, not a delivery location.
+COARSE_PLACE_TYPES = {"state", "country", "county", "state_district", "region", "administrative"}
 PHOTON_SEARCH_URL = "https://photon.komoot.io/api/"
 PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse"
+
+# photon.komoot.io is a free public service: keep at most one request per second
+# and remember recent answers for a few minutes instead of asking again.
+_MIN_PHOTON_INTERVAL = 1.0
+_PHOTON_CACHE_TTL = 600.0
+_photon_lock = threading.Lock()
+_photon_last_call = 0.0
+_photon_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 
 
 class AddressGeocodingError(ValueError):
@@ -21,131 +36,223 @@ class GeocoderUnavailableError(RuntimeError):
     """The configured geocoding service could not return a usable response."""
 
 
-def search_openstreetmap_places(query: str, limit: int = 8) -> list[dict[str, Any]]:
-    """Fetch Photon (OpenStreetMap) suggestions restricted to West Bengal."""
+def _photon_get(url: str, params: dict[str, Any]) -> dict[str, Any]:
+    """One rate-limited, briefly cached GET against the public Photon geocoder."""
+    global _photon_last_call
+    key = (url, tuple(sorted((name, str(value)) for name, value in params.items())))
+    with _photon_lock:
+        cached = _photon_cache.get(key)
+        if cached and time.monotonic() - cached[0] < _PHOTON_CACHE_TTL:
+            return cached[1]
+        wait = _MIN_PHOTON_INTERVAL - (time.monotonic() - _photon_last_call)
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            response = httpx.get(
+                url,
+                params=params,
+                headers={"User-Agent": get_settings().geocoder_user_agent},
+                timeout=8,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except httpx.HTTPError as error:
+            _photon_last_call = time.monotonic()
+            raise GeocoderUnavailableError(
+                "OpenStreetMap address lookup is unavailable. Try again later."
+            ) from error
+        except ValueError as error:
+            _photon_last_call = time.monotonic()
+            raise GeocoderUnavailableError(
+                "OpenStreetMap returned an invalid address response."
+            ) from error
+        _photon_last_call = time.monotonic()
+    features = payload.get("features") if isinstance(payload, dict) else None
+    if not isinstance(features, list):
+        raise GeocoderUnavailableError(
+            "OpenStreetMap returned an invalid address response."
+        )
+    with _photon_lock:
+        _photon_cache[key] = (time.monotonic(), payload)
+    return payload
+
+
+def _search_terms(query: str) -> list[str]:
+    return [
+        term
+        for term in re.findall(r"\w+", query.casefold())
+        if term not in {"west", "bengal", "india"}
+    ]
+
+
+def _terms_match(searchable_text: str, terms: list[str]) -> bool:
+    """Every term but the last must appear; the last (still typed) must start a word."""
+    if not terms:
+        return True
+    for term in terms[:-1]:
+        if term not in searchable_text:
+            return False
+    last = terms[-1]
+    return any(word.startswith(last) for word in re.findall(r"\w+", searchable_text))
+
+
+def _parse_feature(feature: Any) -> dict[str, Any] | None:
+    """One Photon feature as an address suggestion, or None when it is not usable.
+
+    Only named places inside West Bengal pass; whole states and districts are not
+    delivery locations. The returned ``_searchable`` text is for matching and is
+    removed before the suggestion is handed out.
+    """
     min_latitude, min_longitude, max_latitude, max_longitude = WEST_BENGAL_BOUNDS
     try:
-        response = httpx.get(
+        properties = feature["properties"]
+        coordinates = feature["geometry"]["coordinates"]
+        longitude = float(coordinates[0])
+        latitude = float(coordinates[1])
+        name = str(
+            properties.get("name")
+            or properties.get("street")
+            or properties.get("locality")
+            or properties.get("city")
+            or ""
+        ).strip()
+        state = str(properties.get("state", "")).strip()
+        country_code = str(properties.get("countrycode", "")).strip()
+        place_type = str(properties.get("type", "")).casefold()
+        osm_value = str(properties.get("osm_value", "")).casefold()
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+    if (
+        not name
+        or place_type in COARSE_PLACE_TYPES
+        or osm_value in COARSE_PLACE_TYPES
+        or " ".join(re.findall(r"\w+", name.casefold())) in {"west bengal", "india"}
+        or state.casefold() != "west bengal"
+        or country_code.upper() != "IN"
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not min_latitude <= latitude <= max_latitude
+        or not min_longitude <= longitude <= max_longitude
+    ):
+        return None
+
+    address_parts: list[str] = []
+    seen_parts: set[str] = set()
+    for value in (
+        name,
+        properties.get("street"),
+        properties.get("locality"),
+        properties.get("district"),
+        properties.get("city"),
+        properties.get("county"),
+        state,
+        properties.get("postcode"),
+        properties.get("country"),
+    ):
+        part = str(value or "").strip()
+        normalized = part.casefold()
+        if part and normalized not in seen_parts:
+            address_parts.append(part)
+            seen_parts.add(normalized)
+    return {
+        "id": None,
+        "name": name,
+        "full_address": ", ".join(address_parts),
+        "source": "openstreetmap",
+        "locality": str(properties.get("locality") or ""),
+        "city": str(properties.get("city") or ""),
+        "district": str(properties.get("district") or properties.get("county") or ""),
+        "pincode": str(properties.get("postcode") or ""),
+        "latitude": latitude,
+        "longitude": longitude,
+        "_searchable": " ".join(
+            str(properties.get(key, ""))
+            for key in ("name", "street", "locality", "district", "city", "county", "postcode")
+        ).casefold(),
+    }
+
+
+def search_openstreetmap_places(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Fetch Photon (OpenStreetMap) suggestions restricted to West Bengal.
+
+    The typed text goes first, biased towards Kolkata, because appending
+    "West Bengal, India" stops Photon from matching the still-being-typed last
+    word ("mohis" would no longer match "Mohishgote"). When nothing usable comes
+    back the query is retried with the state suffix, which helps Photon resolve
+    short or misspelt fragments inside West Bengal.
+    """
+    min_latitude, min_longitude, max_latitude, max_longitude = WEST_BENGAL_BOUNDS
+    query = query.strip()
+    terms = _search_terms(query)
+    seen_addresses: set[str] = set()
+    attempts = [query]
+    suffixed = f"{query}, West Bengal, India"
+    if query.casefold() != suffixed.casefold():
+        attempts.append(suffixed)
+    for text in attempts:
+        payload = _photon_get(
             PHOTON_SEARCH_URL,
-            params={
-                "q": f"{query.strip()}, West Bengal, India",
+            {
+                "q": text,
+                "lat": KOLKATA_BIAS[0],
+                "lon": KOLKATA_BIAS[1],
+                "location_bias_scale": 0.7,
                 "bbox": (
                     f"{min_longitude},{min_latitude},"
                     f"{max_longitude},{max_latitude}"
                 ),
                 "countrycode": "IN",
-                "limit": min(limit, 10),
+                "limit": 10,
                 "lang": "en",
             },
-            headers={"User-Agent": get_settings().geocoder_user_agent},
-            timeout=8,
         )
-        response.raise_for_status()
-        payload = response.json()
-    except httpx.HTTPError as error:
-        raise GeocoderUnavailableError(
-            "OpenStreetMap address suggestions are unavailable. Try again later."
-        ) from error
-    except ValueError as error:
-        raise GeocoderUnavailableError(
-            "OpenStreetMap returned an invalid address-suggestion response."
-        ) from error
+        suggestions: list[dict[str, Any]] = []
+        for feature in payload["features"]:
+            suggestion = _parse_feature(feature)
+            if suggestion is None:
+                continue
+            searchable_text = suggestion.pop("_searchable")
+            if not _terms_match(searchable_text, terms):
+                continue
+            key = suggestion["full_address"].casefold()
+            if key in seen_addresses:
+                continue
+            seen_addresses.add(key)
+            suggestions.append(suggestion)
+            if len(suggestions) == limit:
+                break
+        if suggestions:
+            return suggestions
+    return []
 
-    features = payload.get("features") if isinstance(payload, dict) else None
-    if not isinstance(features, list):
-        raise GeocoderUnavailableError(
-            "OpenStreetMap returned an invalid address-suggestion response."
+
+def reverse_openstreetmap(latitude: float, longitude: float) -> dict[str, Any]:
+    """Find the nearest named place to a map point, for a click-pinned address."""
+    min_latitude, min_longitude, max_latitude, max_longitude = WEST_BENGAL_BOUNDS
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not min_latitude <= latitude <= max_latitude
+        or not min_longitude <= longitude <= max_longitude
+    ):
+        raise AddressGeocodingError(
+            "The pinned location must be inside West Bengal."
         )
-
-    suggestions: list[dict[str, Any]] = []
-    seen_addresses: set[str] = set()
-    search_terms = [
-        term
-        for term in re.findall(r"\w+", query.casefold())
-        if term not in {"west", "bengal", "india"}
-    ]
-    for feature in features:
-        try:
-            properties = feature["properties"]
-            coordinates = feature["geometry"]["coordinates"]
-            longitude = float(coordinates[0])
-            latitude = float(coordinates[1])
-            name = str(
-                properties.get("name")
-                or properties.get("street")
-                or properties.get("city")
-                or ""
-            ).strip()
-            state = str(properties.get("state", "")).strip()
-            country_code = str(properties.get("countrycode", "")).strip()
-            searchable_text = " ".join(
-                str(properties.get(key, ""))
-                for key in (
-                    "name",
-                    "street",
-                    "locality",
-                    "district",
-                    "city",
-                    "county",
-                    "postcode",
-                )
-            ).casefold()
-            place_type = str(properties.get("type", "")).casefold()
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+    payload = _photon_get(
+        PHOTON_REVERSE_URL,
+        {"lat": latitude, "lon": longitude, "lang": "en"},
+    )
+    for feature in payload["features"]:
+        suggestion = _parse_feature(feature)
+        if suggestion is None:
             continue
-        if (
-            not name
-            or place_type == "state"
-            or (search_terms and not all(term in searchable_text for term in search_terms))
-            or state.casefold() != "west bengal"
-            or country_code.upper() != "IN"
-            or not math.isfinite(latitude)
-            or not math.isfinite(longitude)
-            or not min_latitude <= latitude <= max_latitude
-            or not min_longitude <= longitude <= max_longitude
-        ):
-            continue
-
-        address_parts: list[str] = []
-        seen_parts: set[str] = set()
-        for value in (
-            name,
-            properties.get("street"),
-            properties.get("locality"),
-            properties.get("district"),
-            properties.get("city"),
-            properties.get("county"),
-            state,
-            properties.get("postcode"),
-            properties.get("country"),
-        ):
-            part = str(value or "").strip()
-            normalized = part.casefold()
-            if part and normalized not in seen_parts:
-                address_parts.append(part)
-                seen_parts.add(normalized)
-        full_address = ", ".join(address_parts)
-        normalized_address = full_address.casefold()
-        if normalized_address in seen_addresses:
-            continue
-        seen_addresses.add(normalized_address)
-        suggestions.append(
-            {
-                "id": None,
-                "name": name,
-                "full_address": full_address,
-                "source": "openstreetmap",
-                "locality": str(properties.get("locality") or ""),
-                "city": str(properties.get("city") or ""),
-                "district": str(properties.get("district") or properties.get("county") or ""),
-                "pincode": str(properties.get("postcode") or ""),
-                "latitude": latitude,
-                "longitude": longitude,
-            }
-        )
-        if len(suggestions) == limit:
-            break
-    return suggestions
+        suggestion.pop("_searchable", None)
+        # Keep the exact point the user pinned, with the address found there.
+        suggestion.update(source="map_pin", latitude=latitude, longitude=longitude)
+        return suggestion
+    raise AddressGeocodingError(
+        "OpenStreetMap does not know this spot. Type the address and pin the map again."
+    )
 
 
 def resolve_openstreetmap_coordinates(
@@ -166,29 +273,11 @@ def resolve_openstreetmap_coordinates(
             "Choose an OpenStreetMap suggestion located in West Bengal."
         )
     if location_method == "map_pin":
-        try:
-            response = httpx.get(
-                PHOTON_REVERSE_URL,
-                params={"lat": latitude, "lon": longitude, "lang": "en"},
-                headers={"User-Agent": get_settings().geocoder_user_agent},
-                timeout=8,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except httpx.HTTPError as error:
-            raise GeocoderUnavailableError(
-                "OpenStreetMap could not verify the pinned location. Try again."
-            ) from error
-        except ValueError as error:
-            raise GeocoderUnavailableError(
-                "OpenStreetMap returned an invalid pinned-location response."
-            ) from error
-
-        features = payload.get("features") if isinstance(payload, dict) else None
-        if not isinstance(features, list):
-            raise GeocoderUnavailableError(
-                "OpenStreetMap returned an invalid pinned-location response."
-            )
+        payload = _photon_get(
+            PHOTON_REVERSE_URL,
+            {"lat": latitude, "lon": longitude, "lang": "en"},
+        )
+        features = payload["features"]
         west_bengal_features = [
             feature
             for feature in features
@@ -242,9 +331,9 @@ def _openstreetmap_area_extent(
         lookup_name = "Paschim Medinipur"
         normalized_hint = "paschim medinipur"
     try:
-        response = httpx.get(
+        features = _photon_get(
             PHOTON_SEARCH_URL,
-            params={
+            {
                 "q": f"{lookup_name}, West Bengal, India",
                 "bbox": (
                     f"{min_longitude},{min_latitude},"
@@ -254,25 +343,11 @@ def _openstreetmap_area_extent(
                 "limit": 10,
                 "lang": "en",
             },
-            headers={"User-Agent": get_settings().geocoder_user_agent},
-            timeout=8,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except httpx.HTTPError as error:
+        )["features"]
+    except GeocoderUnavailableError as error:
         raise GeocoderUnavailableError(
             "OpenStreetMap could not verify the address area. Try again."
         ) from error
-    except ValueError as error:
-        raise GeocoderUnavailableError(
-            "OpenStreetMap returned an invalid address-area response."
-        ) from error
-
-    features = payload.get("features") if isinstance(payload, dict) else None
-    if not isinstance(features, list):
-        raise GeocoderUnavailableError(
-            "OpenStreetMap returned an invalid address-area response."
-        )
     for feature in features:
         try:
             properties = feature["properties"]
@@ -343,11 +418,15 @@ def geocode_address(address: str) -> dict[str, Any]:
             state = str(details.get("state", "")).casefold()
             country_code = str(details.get("country_code", "")).casefold()
             display_name = str(result["display_name"]).strip()
+            result_kind = str(
+                result.get("addresstype") or result.get("type") or ""
+            ).casefold()
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
 
         if (
             not display_name
+            or result_kind in COARSE_PLACE_TYPES
             or not math.isfinite(latitude)
             or not math.isfinite(longitude)
             or not -90 <= latitude <= 90
@@ -370,20 +449,111 @@ def geocode_address(address: str) -> dict[str, Any]:
     )
 
 
-def resolve_customer_address(address: str) -> dict[str, Any]:
-    """Try Nominatim first, then Photon for typed addresses not found by Nominatim."""
+LANDMARK_RADIUS_KM = 30.0
+
+
+def _distance_km(first: tuple[float, float], second: tuple[float, float]) -> float:
+    lat1, lat2 = math.radians(first[0]), math.radians(second[0])
+    arc = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2)
+        * math.sin(math.radians(second[1] - first[1]) / 2) ** 2
+    )
+    return 12742 * math.asin(math.sqrt(min(1.0, arc)))
+
+
+def find_landmark_near(
+    landmark: str, centre: tuple[float, float], radius_km: float = LANDMARK_RADIUS_KM
+) -> dict[str, Any] | None:
+    """Look a landmark (school, temple, market...) up near a known point.
+
+    Photon is biased towards `centre`, and only results within `radius_km` of it
+    that are not whole states or districts are accepted, so a landmark with a
+    common name cannot pull the order to another part of the state.
+    """
+    landmark = landmark.strip()
+    if not landmark:
+        return None
+    try:
+        features = _photon_get(
+            PHOTON_SEARCH_URL,
+            {
+                "q": landmark,
+                "lat": centre[0],
+                "lon": centre[1],
+                "location_bias_scale": 0.5,
+                "countrycode": "IN",
+                "limit": 10,
+                "lang": "en",
+            },
+        )["features"]
+    except GeocoderUnavailableError:
+        return None
+    if not isinstance(features, list):
+        return None
+    for feature in features:
+        try:
+            properties = feature["properties"]
+            longitude, latitude = map(float, feature["geometry"]["coordinates"][:2])
+            kind = {
+                str(properties.get("type", "")).casefold(),
+                str(properties.get("osm_value", "")).casefold(),
+            }
+            state = str(properties.get("state", "")).casefold()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if (
+            kind & COARSE_PLACE_TYPES
+            or (state and state != "west bengal")
+            or not math.isfinite(latitude)
+            or not math.isfinite(longitude)
+            or _distance_km(centre, (latitude, longitude)) > radius_km
+        ):
+            continue
+        name = str(properties.get("name") or landmark).strip()
+        return {"name": name, "latitude": latitude, "longitude": longitude}
+    return None
+
+
+def resolve_customer_address(address: str, landmark: str | None = None) -> dict[str, Any]:
+    """Try Nominatim, then Photon, then the pincode, refined by a landmark.
+
+    A typed address the map data does not know (a small village) is placed at
+    its pincode area instead of being rejected or guessed from a state-wide
+    result. If a landmark was given, it is then searched for near that pincode
+    area and, when found, replaces the area point. Without a usable pincode the
+    original "not found" error is raised.
+    """
     try:
         return geocode_address(address)
     except AddressGeocodingError as not_found:
         try:
             suggestions = search_openstreetmap_places(address, limit=1)
         except GeocoderUnavailableError:
+            suggestions = []
+        if suggestions:
+            suggestion = suggestions[0]
+            return {
+                "full_address": suggestion["full_address"],
+                "latitude": suggestion["latitude"],
+                "longitude": suggestion["longitude"],
+            }
+        pincode = extract_pincode(address)
+        point = pincode_point(pincode) if pincode else None
+        if point is None:
             raise not_found
-        if not suggestions:
-            raise not_found
-        suggestion = suggestions[0]
-        return {
-            "full_address": suggestion["full_address"],
-            "latitude": suggestion["latitude"],
-            "longitude": suggestion["longitude"],
+        result = {
+            "full_address": address.strip(),
+            "latitude": point[0],
+            "longitude": point[1],
+            "location_method": "pincode",
         }
+        found = find_landmark_near(landmark, point) if landmark else None
+        if found is not None:
+            result.update(
+                full_address=f"{address.strip()} (near {found['name']})",
+                latitude=found["latitude"],
+                longitude=found["longitude"],
+                location_method="landmark",
+            )
+        return result

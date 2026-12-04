@@ -84,6 +84,7 @@ export default function Login({ onLogin, lang, setLang }) {
           {caps && <small className="caps"><TriangleAlert size={13} />{t("auth.capsLock")}</small>}
         </label>
 
+
         {error && <p className="auth-error" role="alert">{error}</p>}
 
         <button className="btn block" type="submit" disabled={busy}>

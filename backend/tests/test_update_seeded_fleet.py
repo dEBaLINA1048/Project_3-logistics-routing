@@ -24,6 +24,8 @@ def _insert_old_seed_records(session: Session) -> None:
         for record in records:
             seeded = record.copy()
             suffix = seeded["id"].rsplit("-", 1)[1]
+            if collection in {"drivers", "trucks"} and int(suffix) > 15:
+                continue  # the original placeholder fleet had 15 drivers and trucks
             seeded["id"] = f"{old_prefix}{suffix}"
             if "driver_id" in seeded and seeded["driver_id"]:
                 seeded["driver_id"] = f"driver-demo-{suffix}"

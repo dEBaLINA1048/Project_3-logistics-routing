@@ -1,16 +1,25 @@
-import { useEffect, useMemo } from "react";
-import { MapContainer, TileLayer, Polyline, Marker, Tooltip, ZoomControl, useMap, useMapEvents } from "react-leaflet";
+import { useEffect, useMemo, useState } from "react";
+import { MapContainer, TileLayer, Polyline, Marker, Tooltip, GeoJSON, ZoomControl, useMap, useMapEvents } from "react-leaflet";
+import { LoaderCircle } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useT } from "../i18n";
+import { chosenStops, routeArrows } from "../orderRoute";
+import GoMap from "./GoMap";
+import wbDistricts from "../assets/wb-districts.json";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-const KOLKATA = [22.5726, 88.3639];
+const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &middot; district boundaries <a href="https://www.geoboundaries.org">geoBoundaries</a> CC-BY 4.0';
+// The map stays on West Bengal; below this zoom a district click zooms in, at/above it drops the pin.
+const WB_BOUNDS = L.latLngBounds([[21.2, 85.2], [27.8, 90.2]]);
+const DISTRICT_ZOOM = 9;
+const WB_LABEL = [24.7, 87.9];
 
 const pin = (cls, html = "", size = 26) => L.divIcon({ className: "", html: `<div class="mk ${cls}">${html}</div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
 
-// Keeps whatever is on the map in view, with a sensible zoom for a single point.
+const arrowIcon = (deg) => L.divIcon({ className: "", html: `<div class="route-arrow" style="transform:rotate(${deg.toFixed(0)}deg)">▲</div>`, iconSize: [16, 16], iconAnchor: [8, 8] });
+
+// Keeps whatever is on the map in view; with nothing on it, the whole of West Bengal.
 function Frame({ points }) {
   const map = useMap();
   const key = JSON.stringify(points);
@@ -19,12 +28,45 @@ function Frame({ points }) {
       map.invalidateSize();
       if (points.length === 1) map.setView(points[0], 15, { animate: true });
       else if (points.length > 1) map.fitBounds(L.latLngBounds(points), { padding: [30, 30], maxZoom: 15, animate: true });
+      else map.fitBounds(WB_BOUNDS, { padding: [6, 6], animate: true });
     };
     fit();
-    const ro = new ResizeObserver(() => map.invalidateSize());
+    // Refit when the box is resized (e.g. the map appears in a modal that is still laying out).
+    const ro = new ResizeObserver(() => { map.invalidateSize(); if (points.length > 1) map.fitBounds(L.latLngBounds(points), { padding: [30, 30], maxZoom: 15, animate: false }); });
     ro.observe(map.getContainer());
     return () => ro.disconnect();
   }, [map, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+// West Bengal districts (bundled geoBoundaries ADM2 data, CC-BY 4.0): coloured fills with
+// district names at state zoom; clicking a district zooms into it, clicking deeper drops the pin.
+function DistrictLayer({ zoomed, onSelectLocation, pinMode }) {
+  const map = useMap();
+  const onEach = (feature, layer) => {
+    layer.on({
+      click: (e) => {
+        L.DomEvent.stopPropagation(e);
+        if (pinMode || map.getZoom() >= DISTRICT_ZOOM) onSelectLocation?.({ latitude: e.latlng.lat, longitude: e.latlng.lng });
+        else map.fitBounds(layer.getBounds(), { padding: [24, 24], maxZoom: 11 });
+      },
+    });
+  };
+  return (<>
+    <GeoJSON key={zoomed ? "z" : "s"} data={wbDistricts} bubblingMouseEvents={false} onEachFeature={onEach}
+      style={(f) => ({ color: "#ffffff", weight: 1.2, fillColor: f.properties.color, fillOpacity: zoomed ? 0.16 : 0.42 })} />
+    {!zoomed && <Marker position={WB_LABEL} interactive={false} icon={L.divIcon({ className: "", html: '<div class="state-label">West Bengal</div>' })} />}
+    {!zoomed && wbDistricts.features.map((f) => (
+      <Marker key={f.properties.district} position={f.properties.label} interactive={false}
+        icon={L.divIcon({ className: "", html: `<div class="district-label">${f.properties.district}</div>` })} />
+    ))}
+  </>);
+}
+
+function ZoomTracker({ onZoom }) {
+  const map = useMap();
+  useMapEvents({ zoomend: () => onZoom(map.getZoom()) });
+  useEffect(() => onZoom(map.getZoom()), [map, onZoom]);
   return null;
 }
 
@@ -40,19 +82,27 @@ function MapClickPicker({ onSelectLocation }) {
   return null;
 }
 
-// The stops of the route the backend chose for an order (its saved options carry the hub coordinates).
-const chosenStops = (o) => {
-  const want = o.route_type === "STANDARD" ? "SHORTEST" : "FASTEST";
-  const opt = o.route_options?.find((r) => r.recommendations?.includes(want)) ?? o.route_options?.[0];
-  return opt?.stops ?? [];
-};
-
 // While typing: every suggested address is a numbered pin, the highlighted one larger.
-// Once an address is picked: just that pin. With an `order`: its road route from the mother hub to the customer.
-export default function OrderMap({ suggestions = [], active = -1, onPick, onSelectLocation, picked, order }) {
+// Once an address is picked: just that pin, which another map click moves. With an `order`:
+// its road route from the mother hub to the customer. The map pans, pinch-zooms and scroll-zooms.
+// One route on the map: the recommended option until the driver picks one himself, then his pick.
+// The backend's saved alternatives carry FASTEST / BALANCED / SHORTEST labels; the shortest road is the green one.
+const OPTION_LABEL = { fastest: "FASTEST", balanced: "BALANCED", greenest: "SHORTEST" };
+
+export default function OrderMap({ suggestions = [], active = -1, onPick, onSelectLocation, picked, order, pref = null, locating = false, pinMode = false, wrapRef, hubs = [] }) {
   const t = useT();
+  const [zoomed, setZoomed] = useState(false);
   const stops = useMemo(() => (order ? chosenStops(order) : []), [order]);
-  const line = order?.route_coordinates ?? [];
+  const line = useMemo(() => {
+    if (!order) return [];
+    const options = order.route_options ?? [];
+    if (pref && options.length) {
+      const hit = options.find((o) => o.recommendations?.includes(OPTION_LABEL[pref])) ?? options[0];
+      if (hit?.geometry?.length > 1) return hit.geometry;
+    }
+    return order.route_coordinates ?? [];
+  }, [order, pref]);
+  const showGoMap = order && line.length > 1;
   const pickedHasCoordinates = picked
     && Number.isFinite(picked.latitude)
     && Number.isFinite(picked.longitude);
@@ -67,17 +117,26 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
   else points = [];
 
   return (
-    <div className="map-wrap order-map">
-      <MapContainer className="map" center={KOLKATA} zoom={11} scrollWheelZoom={false} zoomControl={false}>
+    <div className="map-wrap order-map" ref={wrapRef}>
+      <MapContainer className="map" center={WB_BOUNDS.getCenter()} zoom={7} minZoom={6.5} maxBounds={WB_BOUNDS} maxBoundsViscosity={0.8} scrollWheelZoom doubleClickZoom zoomControl={false} attributionControl={false}>
         <TileLayer url={TILES} attribution={ATTRIB} maxZoom={19} />
+        <div className="osm-credit">© OpenStreetMap · geoBoundaries</div>
         <ZoomControl key={t.lang} position="bottomright" zoomInTitle={t("map.zoomIn")} zoomOutTitle={t("map.zoomOut")} />
         <Frame points={points} />
+        <ZoomTracker onZoom={(z) => setZoomed(z >= DISTRICT_ZOOM)} />
+        {!order && <DistrictLayer zoomed={zoomed} onSelectLocation={onSelectLocation} pinMode={pinMode} />}
         {onSelectLocation && <MapClickPicker onSelectLocation={onSelectLocation} />}
+        {!order && hubs.map((h) => (
+          <Marker key={h.id} position={[h.latitude, h.longitude]} icon={pin("mk-hub", "M", 22)}>
+            <Tooltip>{t.d(h.name)}</Tooltip>
+          </Marker>
+        ))}
 
         {order ? (<>
           {line.length > 1 && <>
             <Polyline positions={line} pathOptions={{ color: "#fff", weight: 9, opacity: 0.9 }} interactive={false} />
             <Polyline positions={line} pathOptions={{ color: "#25397A", weight: 5, lineCap: "round" }} />
+            {routeArrows(line).map((a, i) => <Marker key={`arrow-${i}`} position={a.at} interactive={false} keyboard={false} icon={arrowIcon(a.deg)} />)}
           </>}
           {stops.map((s) => (
             <Marker key={s.stop_type} position={[s.latitude, s.longitude]}
@@ -100,11 +159,14 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
       </MapContainer>
       <div className="map-legend">
         {order ? <span><i className="sw" style={{ background: "#25397A" }} /><b>{order.order_id}</b> · {t("km", { n: order.route_distance_km.toFixed(1) })} · {t("min", { n: Math.round(order.estimated_travel_time_minutes) })}</span>
+          : locating ? <span><LoaderCircle size={13} className="spin" /> {t("map.locating")}</span>
           : pickedHasCoordinates ? <span><b>{t("ord.selected")}</b> · {t.d(picked.full_address)}</span>
+          : pinMode ? <span>{t("map.pinHint")}</span>
           : picked ? <span>{t("map.pinHint")}</span>
           : suggestions.length ? <span>{t("map.suggest", { n: suggestions.length })}</span>
           : <span>{t("map.typeHint")}</span>}
       </div>
+      {showGoMap && <GoMap line={line} color="#25397A" />}
     </div>
   );
 }

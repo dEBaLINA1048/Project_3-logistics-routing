@@ -194,18 +194,27 @@ GRANT UPDATE ON ALL TABLES IN SCHEMA public TO prithibiroute_app;
 
 ### Importing and using the OSM road network
 
-The supplied `.osm.pbf` is read-only. Import a bounded Kolkata/Howrah/New Town
-region into the project's derived SQLite road-graph file (not PostgreSQL fleet data):
+The supplied `.osm.pbf` is read-only. Import it into the project's derived
+SQLite road-graph file (not PostgreSQL fleet data).
+
+Simple Windows setup (whole of West Bengal, about 130 MB download):
+
+1. Download `west_bengal-latest.osm.pbf` (free) from
+   https://download.openstreetmap.fr/extracts/asia/india/ into your Downloads
+   folder.
+2. In the `backend` folder, run:
 
 ```powershell
 .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m scripts.import_osm_pbf --pbf "C:\Users\HP\Downloads\ml_proj\ml_proj\eastern-zone-261022.osm.pbf"
+python -m scripts.import_osm_pbf --pbf "%USERPROFILE%\Downloads\west_bengal-latest.osm.pbf"
 ```
 
-The default bounding box is `88.15,22.35,88.65,22.75`; supply
-`--bbox MIN_LON MIN_LAT MAX_LON MAX_LAT` to change it. Re-running the importer
-rebuilds the derived `data/road_network.sqlite` file. Do not point `--output`
+The default bounding box now covers all of West Bengal
+(`85.7,21.4,89.95,27.4`), so the command above needs no extra flags. Supply
+`--bbox MIN_LON MIN_LAT MAX_LON MAX_LAT` to import a smaller or different
+region. Re-running the importer rebuilds the derived `data/road_network.sqlite`
+file (this file is generated, not committed to git). Do not point `--output`
 at the source PBF or PostgreSQL database.
 
 `POST /routes/network` accepts source/destination labels, their latitude and
@@ -216,6 +225,15 @@ geometry and distance. Travel time uses OSM maxspeed tags or documented
 road-class defaults; it is not live traffic. Fuel and CO₂ are returned as
 `null` until the ML models are integrated. The existing `/routes/compare` and
 `/routes/optimize` endpoints remain synthetic connectivity responses.
+
+`POST /routes/network/alternatives` returns up to three genuinely different
+road routes between the same two points: after the best route is found, its
+roads are penalised and the search runs again, so the next option uses
+different roads where they exist. Each route carries `preference` values
+`fastest`, `alternative-2`, `alternative-3`. When a trip has no real
+alternative road (for example a single road between two places), the response
+honestly returns fewer routes instead of inventing a detour, and the frontend
+shows what is real.
 
 ### Customer orders and priority routes
 

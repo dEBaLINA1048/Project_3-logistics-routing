@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LoaderCircle, LogOut, RefreshCw } from "lucide-react";
-import { deliverParcel, getDispatch, getFleet, getOrders, getTrips, getTrucks, markRead, placeOrder, sendMessage, setOrderStatus, setPlan } from "./api";
+import { chooseRoute, deliverParcel, getDispatch, getFleet, getOrders, getTrips, getTrucks, markRead, placeOrder, sendMessage, setOrderStatus, setPlan } from "./api";
 import { tripFor } from "./data/places";
 import { LangSwitch } from "./components/ui";
 import Notifications from "./components/Notifications";
@@ -16,7 +16,7 @@ const saveSession = (s) => { try { s ? sessionStorage.setItem(SESSION_KEY, JSON.
 
 // How often the page asks the backend for new messages and route options.
 const POLL_MS = 4000;
-const EMPTY_DISPATCH = { messages: [], plans: {}, deliveries: null };
+const EMPTY_DISPATCH = { messages: [], plans: {}, driver_choices: {}, deliveries: null };
 
 export default function App() {
   const [session, setSession] = useState(loadSession);
@@ -67,8 +67,11 @@ export default function App() {
     return () => { clearInterval(h); window.removeEventListener("focus", refresh); };
   }, [loaded, refresh]);
 
+  // After adding or removing a driver or truck, re-read the whole fleet (drivers, trucks, summary).
+  const reloadFleet = () => getFleet().then((f) => { setFleet(f); refresh(); });
   const sendNote = (driver_id, text) => sendMessage(driver_id, text).then(refresh);
   const assignPlan = (driver_id, pref) => setPlan(driver_id, pref).then(refresh);
+  const choosePlan = (driver_id, pref) => chooseRoute(driver_id, pref).then(refresh);
   const deliver = (trip_id, pref, co2_saved_kg) => deliverParcel(trip_id, pref, co2_saved_kg).then((trip) => {
     setFleet((f) => f && { ...f, trips: f.trips.map((x) => (x.id === trip.id ? trip : x)) });
     refresh();
@@ -82,7 +85,7 @@ export default function App() {
     markRead(me).then(refresh, () => {});
   };
   const onToasted = useCallback((id) => setToasted((s) => new Set(s).add(id)), []);
-  const { messages: notes, plans, deliveries } = dispatch;
+  const { messages: notes, plans, driver_choices: driverChoices, deliveries } = dispatch;
   const t = makeT(lang);
   const signIn = (s) => { saveSession(s); setSession(s); };
   const signOut = () => { saveSession(null); setSession(null); setFleet(null); setDispatch(EMPTY_DISPATCH); setOrders([]); };
@@ -103,11 +106,11 @@ export default function App() {
       </div></main>
     );
   } else if (role === "admin") {
-    page = <AdminDashboard drivers={fleet.drivers} trucks={fleet.trucks} summary={fleet.summary} {...{ trips, plans, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }} />;
+    page = <AdminDashboard drivers={fleet.drivers} trucks={fleet.trucks} hubNames={fleet.hubNames ?? {}} reloadFleet={reloadFleet} summary={fleet.summary} {...{ trips, plans, driverChoices, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }} />;
   } else if (driver) {
     // An off-duty driver has no truck of their own, so fall back to the one their last trip used.
     const trip = tripFor(trips, driver.id);
-    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (trip?.truck_id ?? driver.truck_id))} trip={trip} plan={plans[driver.id]} deliver={deliver} orders={orders.filter((o) => o.assigned_driver_id === driver.id)} />;
+    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (trip?.truck_id ?? driver.truck_id))} trip={trip} plan={plans[driver.id]} choice={driverChoices[driver.id]} choosePlan={choosePlan} deliver={deliver} orders={orders.filter((o) => o.assigned_driver_id === driver.id)} />;
   } else {
     page = <main className="wrap"><div className="card state"><h2>{t("load.noRecord")}</h2></div></main>;
   }

@@ -26,7 +26,7 @@ def main() -> None:
         nargs=4,
         metavar=("MIN_LON", "MIN_LAT", "MAX_LON", "MAX_LAT"),
         default=DEFAULT_BBOX,
-        help="Area to import; defaults to a bounded Kolkata/Howrah/New Town region.",
+        help="Area to import; defaults to all of West Bengal (85.7,21.4,89.95,27.4).",
     )
     args = parser.parse_args()
     counts = import_osm_pbf(args.pbf, args.output, tuple(args.bbox))

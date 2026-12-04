@@ -4,6 +4,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.fleet_helpers import make_mother_hub
+
 from app.api.v1.endpoints import addresses as address_endpoints
 from app.api.v1.endpoints import orders as order_endpoints
 from app.services import geocoding
@@ -174,18 +176,228 @@ def test_openstreetmap_typeahead_is_bounded_and_west_bengal_filtered(
             "longitude": 88.375,
         }
     ]
+    # The typed text goes first (biased towards Kolkata); the state-suffix retry is not needed.
     assert calls == [
         (
             geocoding.PHOTON_SEARCH_URL,
             {
-                "q": "Jote, West Bengal, India",
+                "q": "Jote",
+                "lat": geocoding.KOLKATA_BIAS[0],
+                "lon": geocoding.KOLKATA_BIAS[1],
+                "location_bias_scale": 0.7,
                 "bbox": "85.5,21.5,89.9,27.5",
                 "countrycode": "IN",
-                "limit": 4,
+                "limit": 10,
                 "lang": "en",
             },
         )
     ]
+
+
+def test_typeahead_retries_with_state_suffix_and_prefix_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sparse fragment ("mohis") matches nothing usable raw, so it is retried
+    with the state suffix; the still-typed last word only needs to start a word."""
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        params = kwargs["params"]
+        calls.append(str(params["q"]))
+        features = (
+            [
+                {
+                    "properties": {
+                        "name": "Mohishgote SubCentre",
+                        "district": "Howrah",
+                        "state": "West Bengal",
+                        "country": "India",
+                        "countrycode": "IN",
+                    },
+                    "geometry": {"coordinates": [88.1, 22.5]},
+                },
+                {
+                    "properties": {
+                        "name": "Mohanpur",
+                        "district": "Howrah",
+                        "state": "West Bengal",
+                        "country": "India",
+                        "countrycode": "IN",
+                    },
+                    "geometry": {"coordinates": [88.2, 22.6]},
+                },
+            ]
+            if str(params["q"]).endswith("West Bengal, India")
+            else [
+                {
+                    "properties": {
+                        "name": "Mohishkhola",
+                        "state": "Khulna",
+                        "country": "Bangladesh",
+                        "countrycode": "BD",
+                    },
+                    "geometry": {"coordinates": [89.5, 22.9]},
+                }
+            ]
+        )
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"features": features},
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    result = geocoding.search_openstreetmap_places("mohis")
+
+    # "Mohishgote" starts with the typed "mohis"; "Mohanpur" does not.
+    assert [s["name"] for s in result] == ["Mohishgote SubCentre"]
+    assert calls == ["mohis", "mohis, West Bengal, India"]
+
+
+def test_typeahead_caches_recent_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        calls.append(str(kwargs["params"]["q"]))
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"features": []},
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    assert geocoding.search_openstreetmap_places("zzzz-nothing") == []
+    assert geocoding.search_openstreetmap_places("zzzz-nothing") == []
+    # Raw query and one suffix retry; the repeat is served from the cache.
+    assert calls == ["zzzz-nothing", "zzzz-nothing, West Bengal, India"]
+
+
+def test_reverse_lookup_returns_the_nearest_named_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "features": [
+                    {
+                        "properties": {
+                            "state": "West Bengal",
+                            "countrycode": "IN",
+                        },
+                        "geometry": {"coordinates": [88.364, 22.573]},
+                    },
+                    {
+                        "properties": {
+                            "street": "Park Street",
+                            "locality": "Park Street area",
+                            "city": "Kolkata",
+                            "district": "Kolkata",
+                            "state": "West Bengal",
+                            "country": "India",
+                            "countrycode": "IN",
+                            "postcode": "700016",
+                        },
+                        "geometry": {"coordinates": [88.364, 22.573]},
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    result = geocoding.reverse_openstreetmap(22.5726, 88.3639)
+
+    assert result == {
+        "id": None,
+        "name": "Park Street",
+        "full_address": "Park Street, Park Street area, Kolkata, West Bengal, 700016, India",
+        "source": "map_pin",
+        "locality": "Park Street area",
+        "city": "Kolkata",
+        "district": "Kolkata",
+        "pincode": "700016",
+        "latitude": 22.5726,
+        "longitude": 88.3639,
+    }
+
+
+def test_reverse_lookup_rejects_points_outside_west_bengal() -> None:
+    with pytest.raises(AddressGeocodingError, match="West Bengal"):
+        geocoding.reverse_openstreetmap(28.6139, 77.209)
+
+
+def test_reverse_lookup_without_a_named_place_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"features": []},
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    with pytest.raises(AddressGeocodingError, match="does not know this spot"):
+        geocoding.reverse_openstreetmap(23.1234, 87.9876)
+
+
+def test_reverse_endpoint_fills_address_from_map_point(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        address_endpoints,
+        "reverse_openstreetmap",
+        lambda lat, lon: {
+            "id": None,
+            "source": "map_pin",
+            "name": "Park Street",
+            "full_address": "Park Street, Kolkata, West Bengal 700016",
+            "locality": "Park Street area",
+            "city": "Kolkata",
+            "district": "Kolkata",
+            "pincode": "700016",
+            "latitude": lat,
+            "longitude": lon,
+        },
+    )
+
+    response = client.get("/api/addresses/reverse", params={"lat": 22.5726, "lon": 88.3639})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source"] == "map_pin"
+    assert body["full_address"] == "Park Street, Kolkata, West Bengal 700016"
+    assert (body["latitude"], body["longitude"]) == (22.5726, 88.3639)
+
+
+def test_reverse_endpoint_reports_out_of_area_and_outage(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        address_endpoints,
+        "reverse_openstreetmap",
+        lambda lat, lon: (_ for _ in ()).throw(
+            AddressGeocodingError("The pinned location must be inside West Bengal.")
+        ),
+    )
+    response = client.get("/api/addresses/reverse", params={"lat": 28.6, "lon": 77.2})
+    assert response.status_code == 400
+    assert "West Bengal" in response.json()["detail"]
+
+    monkeypatch.setattr(
+        address_endpoints,
+        "reverse_openstreetmap",
+        lambda lat, lon: (_ for _ in ()).throw(
+            GeocoderUnavailableError("OpenStreetMap address lookup is unavailable.")
+        ),
+    )
+    response = client.get("/api/addresses/reverse", params={"lat": 22.57, "lon": 88.36})
+    assert response.status_code == 503
 
 
 def test_geocoder_rejects_locations_outside_west_bengal(
@@ -459,6 +671,21 @@ def test_order_accepts_selected_osm_place_without_adding_it_to_catalogue(
     mysql_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_hubs(mysql_client)
+    # Matigara is nearest the remote Mother Hub, so that hub needs its own driver and truck.
+    remote_hub = next(
+        f["id"] for f in mysql_client.get("/api/v1/facilities").json()
+        if f["name"] == "Remote Mother Hub"
+    )
+    remote_driver = mysql_client.post(
+        "/api/v1/drivers",
+        json={"name": "Remote Hub Driver", "phone": "9876500002", "licence_number": "L-2",
+              "experience_years": 4, "rating": 4.1, "status": "on_duty", "home_hub_id": remote_hub},
+    ).json()
+    mysql_client.post(
+        "/api/v1/trucks",
+        json={"registration_number": "WB-REMOTE-1", "vehicle_type": "van", "Payload": 900,
+              "status": "idle", "driver_id": remote_driver["id"], "home_hub_id": remote_hub},
+    )
     monkeypatch.setattr(order_endpoints, "road_routes", fake_road_routes)
     monkeypatch.setattr(
         order_endpoints,
@@ -496,24 +723,18 @@ def test_order_accepts_selected_osm_place_without_adding_it_to_catalogue(
 def test_delivery_assignment_uses_an_idle_truck_not_one_on_the_road(
     mysql_client: TestClient,
 ) -> None:
+    hub = make_mother_hub(mysql_client)
     driver = mysql_client.post(
         "/api/v1/drivers",
         json={"name": "Hub Driver", "phone": "9876500001", "licence_number": "L-1",
-              "experience_years": 3, "rating": 4.5, "status": "on_duty"},
+              "experience_years": 3, "rating": 4.5, "status": "on_duty", "home_hub_id": hub},
     ).json()
     for status in ("on_road", "idle"):
         mysql_client.post(
             "/api/v1/trucks",
             json={"registration_number": f"WB-{status}", "vehicle_type": "van",
-                  "Payload": 900, "status": status},
+                  "Payload": 900, "status": status, "home_hub_id": hub},
         )
-    mysql_client.post(
-        "/api/v1/facilities",
-        json={"name": "Origin", "code": "O", "facility_type": "Mother Hub", "tier": 1,
-              "district": "Kolkata", "city": "Kolkata", "address": "Origin", "pincode": "700001",
-              "latitude": 22.5, "longitude": 88.3},
-    )
-
     trip = mysql_client.post(
         "/api/v1/trips/deliveries",
         json={"source": "Kolkata", "destination": "Kolkata", "parcels_total": 2},

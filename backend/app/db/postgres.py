@@ -81,6 +81,41 @@ def seed_address_catalog(sessions: sessionmaker[Session]) -> int:
     return len(missing)
 
 
+def seed_hub_fleet(
+    sessions: sessionmaker[Session], add_missing: bool = True
+) -> dict[str, int]:
+    """Bring a database that predates hub fleets in line with the demo fleet.
+
+    Only the seeded ids (DRV-/TRK-001...) are touched, and nothing is overwritten:
+    missing seeded drivers and trucks are added, and a seeded row with no home hub
+    gets its hub. Names, phones and the rest of an existing row stay as they are
+    (`python -m scripts.update_seeded_fleet` refreshes those). Rows made in the app
+    are never changed.
+    """
+    added = {"drivers": 0, "trucks": 0, "home_hub": 0}
+    with sessions.begin() as session:
+        # Rows still under the original "driver-demo-NN" ids need update_seeded_fleet first;
+        # adding the renamed rows now would duplicate the fleet.
+        if session.scalar(
+            select(func.count()).select_from(DriverRecord).where(
+                DriverRecord.id.like("driver-demo-%")
+            )
+        ):
+            return added
+        for collection, model in (("drivers", DriverRecord), ("trucks", TruckRecord)):
+            for record in _read_demo_records(collection):
+                row = session.get(model, record["id"])
+                values = _model_record(collection, record)
+                if row is None:
+                    if add_missing:
+                        session.add(model(**values))
+                        added[collection] += 1
+                elif row.home_hub_id is None and values.get("home_hub_id"):
+                    row.home_hub_id = values["home_hub_id"]
+                    added["home_hub"] += 1
+    return added
+
+
 def sync_order_trips(sessions: sessionmaker[Session]) -> int:
     """Create missing trips for orders that are already in transit."""
     from app.services.order_trips import backfill_order_trips
@@ -96,6 +131,7 @@ def migrate_schema(engine: Engine, settings: Settings) -> None:
     if settings.postgres_seed_demo_data:
         _seed_empty_database(sessions)
     sync_hubs_from_facilities(sessions)
+    seed_hub_fleet(sessions, settings.postgres_seed_demo_data)
     seed_address_catalog(sessions)
     sync_order_trips(sessions)
 

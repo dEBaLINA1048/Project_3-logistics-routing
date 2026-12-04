@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, JSON, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, JSON, String, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -23,6 +23,10 @@ class DriverRecord(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     truck_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     route_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Facility id of the Mother Hub this driver belongs to; orders only use their own hub's fleet.
+    home_hub_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Soft remove: a driver who left stays in the table so old orders and trips keep their history.
+    is_removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class TruckRecord(Base):
@@ -35,6 +39,9 @@ class TruckRecord(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     driver_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     route_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Facility id of the Mother Hub this truck is based at.
+    home_hub_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    is_removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class FacilityRecord(Base):
@@ -184,6 +191,10 @@ class OrderRecord(Base):
     route_type: Mapped[str] = mapped_column(String(16), nullable=False)
     route_distance_km: Mapped[float] = mapped_column(Float, nullable=False)
     estimated_travel_time_minutes: Mapped[float] = mapped_column(Float, nullable=False)
+    # Pricing, computed from the route distance at placement (display only).
+    delivery_charge: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    priority_fee: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    total_charge: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     route_coordinates: Mapped[list[list[float]]] = mapped_column(JSON, nullable=False)
     order_status: Mapped[str] = mapped_column(String(24), nullable=False, default="ASSIGNED")
     created_at: Mapped[datetime] = mapped_column(
@@ -266,6 +277,7 @@ class MessageRecord(Base):
     driver_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     text: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     pref: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    from_driver: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -285,10 +297,11 @@ class DeliveryRecord(Base):
 
 
 class RoutePlanRecord(Base):
-    """The route option the control room assigned to a driver."""
+    """The route option the control room assigned to a driver, and the one the driver picked himself."""
 
     __tablename__ = "route_plans"
 
     driver_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     pref: Mapped[str] = mapped_column(String(16), nullable=False)
+    driver_pref: Mapped[str | None] = mapped_column(String(16), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
