@@ -84,7 +84,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
             </p>
           )}
           {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : t("ask.save", { c: dCo2, f: dFuel, m: dMin })}</h3>}
-          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big />
+          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big banner={<span className="tag">{t.d(trip.source)} → {t.d(trip.destination)} · {t("ofDelivered", { d: trip.parcels_delivered, n: trip.parcels_total })}</span>} />
           {pick && <p className="opt-note"><b>{t("opt.mark")}</b> {sameRoad && pick.pref !== base.pref ? t("opt.same") : pick.pref === base.pref ? t("opt.fastest") : t("opt.saves", { n: t(`pref.${pick.pref}`), c: dCo2, f: dFuel, m: dMin })}</p>}
           {!data && <p className="empty">{t(routes ? "map.via.loading" : "map.unknown")}</p>}
           {pick && (<>

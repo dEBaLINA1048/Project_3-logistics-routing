@@ -118,7 +118,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
                   // A truck out on a customer order has no permanent driver; show whoever is driving its trip.
                   const trip = running.find((y) => y.truck_id === x.id), d = driverOf(x.driver_id) ?? driverOf(trip?.driver_id);
                   return (
-                    <tr key={x.id} className={d && d.id === planFor ? "sel" : ""}>
+                    <tr key={x.id} className={d && d.id === planFor ? "sel" : ""} onClick={() => d && plan(d.id)} style={{ cursor: d ? "pointer" : undefined }}>
                       <td><b>{x.id}</b><small>{x.registration_number}</small></td>
                       <td>{d ? t.d(d.name) : <Status v={x.status} />}</td>
                       <td>{trip ? parcels(trip) : dash}</td>
