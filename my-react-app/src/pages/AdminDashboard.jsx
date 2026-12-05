@@ -121,7 +121,13 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
                     <tr key={x.id} className={d && d.id === planFor ? "sel" : ""} onClick={() => d && plan(d.id)} style={{ cursor: d ? "pointer" : undefined }}>
                       <td><b>{x.id}</b><small>{x.registration_number}</small></td>
                       <td>{d ? t.d(d.name) : <Status v={x.status} />}</td>
-                      <td>{trip ? parcels(trip) : dash}</td>
+                      <td>{(() => {
+                        // Customer-order trips finish as soon as the parcel is delivered, so add each driver's finished order parcels to the row.
+                        const done = d ? trips.filter((y) => y.driver_id === d.id && y.tracking_code && y.status === "completed") : [];
+                        if (!trip && !done.length) return dash;
+                        const all = [...(trip ? [trip] : []), ...done];
+                        return parcels({ parcels_delivered: all.reduce((a, y) => a + y.parcels_delivered, 0), parcels_total: all.reduce((a, y) => a + y.parcels_total, 0) });
+                      })()}</td>
                       <td>{t.d(x.route_name) || dash}</td>
                       <td className="end">{d && planBtn(d.id)}</td>
                     </tr>
