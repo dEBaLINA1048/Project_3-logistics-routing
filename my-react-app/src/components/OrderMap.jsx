@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { homeIcon, pin, sourceIcon } from "../mapIcons";
+import { TRUCK_SVG, along, homeIcon, pin, sourceIcon, useTripProgress } from "../mapIcons";
 import { MapContainer, TileLayer, Polyline, Marker, Tooltip, GeoJSON, ZoomControl, useMap, useMapEvents } from "react-leaflet";
 import { LoaderCircle } from "lucide-react";
 import L from "leaflet";
@@ -101,6 +101,7 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
     return order.route_coordinates ?? [];
   }, [order, pref]);
   const showGoMap = order && line.length > 1;
+  const driven = useTripProgress(order); // truck on the road once the order is In transit
   const pickedHasCoordinates = picked
     && Number.isFinite(picked.latitude)
     && Number.isFinite(picked.longitude);
@@ -142,6 +143,7 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
               <Tooltip>{t(`map.stop.${s.stop_type}`)} · {t.d(s.name)}</Tooltip>
             </Marker>
           ))}
+          {driven != null && line.length > 1 && <Marker position={along(line, driven)} zIndexOffset={1000} keyboard={false} icon={pin("mk-truck", TRUCK_SVG, 34)}><Tooltip>{t("map.truck")}</Tooltip></Marker>}
           {!stops.length && <Marker position={[order.customer_latitude, order.customer_longitude]} icon={homeIcon(28)} />}
         </>) : pickedHasCoordinates ? (
           <Marker position={[picked.latitude, picked.longitude]} icon={homeIcon(30)}>
