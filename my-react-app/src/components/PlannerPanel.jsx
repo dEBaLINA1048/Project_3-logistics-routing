@@ -89,7 +89,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
               {driverChoice !== rec && choiceMore && (choiceMore.m > 0 || choiceMore.c > 0) && <> ({t("plan.driverChoseMore", choiceMore)})</>}
             </p>
           )}
-          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : t("ask.save", { c: dCo2, f: dFuel, m: dMin })}</h3>}
+          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : (dMin <= 0 && dFuel <= 0 && dCo2 <= 0 ? t("ask.less", { c: -dCo2, f: -dFuel, m: -dMin }) : t("ask.save", { c: dCo2, f: dFuel, m: dMin }))}</h3>}
           <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big banner={<span className="tag">{t.d(trip.source)} → {t.d(trip.destination)} · {t("ofDelivered", { d: trip.parcels_delivered, n: trip.parcels_total })}</span>} />
           {pick && <p className="opt-note"><b>{t("opt.mark")}</b> {sameRoad && pick.pref !== base.pref ? t("opt.same") : pick.pref === base.pref ? t("opt.fastest") : t("opt.saves", { n: t(`pref.${pick.pref}`), c: dCo2, f: dFuel, m: dMin })}</p>}
           {!data && <p className="empty">{t(routes || orderLoading ? "map.via.loading" : "map.unknown")}</p>}

@@ -262,6 +262,7 @@ const STRINGS = {
   "ends.fast": ["Optimised", "अनुकूलित", "অনুকূল"],
   "ends.green": ["Longest", "सबसे लंबा", "দীর্ঘতম"],
   "ask.base": ["Optimised: least time, fuel and CO₂", "अनुकूलित: सबसे कम समय, ईंधन और CO₂", "অনুকূল: সবচেয়ে কম সময়, তেল ও CO₂"],
+  "ask.less": ["Saves {m} min, {f} L fuel and {c} kg CO₂ vs Optimised", "अनुकूलित की तुलना में {m} मिनट, {f} L ईंधन और {c} kg CO₂ की बचत", "অপ্টিমাইজডের তুলনায় {m} মিনিট, {f} L তেল ও {c} kg CO₂ সাশ্রয়"],
   "ask.save": ["Costs +{m} min, +{f} L fuel and +{c} kg CO₂ more", "+{m} मिनट, +{f} L ईंधन और +{c} kg CO₂ ज़्यादा", "+{m} মিনিট, +{f} L তেল ও +{c} kg CO₂ বেশি"],
   "opt.mark": ["★ Optimised route:", "★ अनुकूलित रूट:", "★ অনুকূল রুট:"],
   "opt.fastest": ["the quickest road, and also the least fuel and CO₂ for this trip.", "सबसे तेज़ सड़क, और इस यात्रा के लिए सबसे कम ईंधन और CO₂ भी।", "দ্রুততম রাস্তা, এবং এই যাত্রায় তেল ও CO₂-ও সবচেয়ে কম।"],
