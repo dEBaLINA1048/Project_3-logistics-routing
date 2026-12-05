@@ -695,6 +695,8 @@ def create_order(body: OrderCreate, request: Request) -> OrderResponse:
         order = session.scalar(select(OrderRecord).where(OrderRecord.order_id == order_id))
         if order is None:
             raise HTTPException(status_code=500, detail="The saved order could not be loaded.")
+        # A new order never inherits the driver's route pick from an earlier one.
+        request.app.state.dispatch.clear_driver_choice(order.assigned_driver_id)
         return _order_response(session, order)
 
 
@@ -807,6 +809,7 @@ def update_order_status(
                     start_order_trip(session, order)
                 else:
                     finish_order_trip(session, order)
+        done_driver = order.assigned_driver_id if body.order_status in ("DELIVERED", "CANCELLED") else None
     except HTTPException:
         raise
     except SQLAlchemyError as error:
@@ -815,6 +818,8 @@ def update_order_status(
             status_code=503, detail="Could not update the order in PostgreSQL."
         ) from error
 
+    # The order is over: the driver's route pick belonged to it, so the next order starts fresh.
+    request.app.state.dispatch.clear_driver_choice(done_driver)
     return get_order(order_id, request)
 
 

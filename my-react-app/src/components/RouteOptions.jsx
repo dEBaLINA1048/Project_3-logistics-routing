@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 export default function RouteOptions({ trip, truck, chosen }) {
   const t = useT();
   const data = useRoutes(trip, truck);
-  if (!data) return <p className="empty">{t("map.unknown")}</p>;
+  if (!data) return <p className="empty">{t(trip?.tracking_code?.startsWith("ORD-") && !trip.order ? "map.via.loading" : "map.unknown")}</p>;
   if (!data.options) return <p className="empty">{t("map.via.loading")}</p>;
 
   const all = PREFS.map((p) => option(data, p)), base = all[0], r = all.find((x) => x.pref === chosen);

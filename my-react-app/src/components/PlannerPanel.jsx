@@ -26,6 +26,8 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
     if (driverChoice) setBal(STOPS[Math.max(PREFS.indexOf(driverChoice), 0)]);
   }
   const routes = useRoutes(trip, wt), data = routes?.options ? routes : null;
+  const orderLoading = !!trip?.tracking_code?.startsWith("ORD-") && !trip.order; // the order list is still being fetched
+  const orderRef = trip?.order?.order_id ?? (trip ? t.d(trip.route_name).split(":")[0] : "");
   const rec = recommendedPref(), recReason = recReasonKey(trip?.order?.priority);
 
   const pref = PREFS[bal < 34 ? 0 : bal < 67 ? 1 : 2];
@@ -61,6 +63,10 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
         {trip && <Status v={trip.status} />}
       </header>
 
+      {driverChoice && driverChoice !== rec && !choiceOpt && (
+        <p className="driver-chose" role="status" style={{ margin: "8px 16px" }}>{t("plan.notice", { name: first, r: t(`pref.${driverChoice}`), o: orderRef })}</p>
+      )}
+
       <nav className="seg">{TABS.map(([k, Icon]) => (
         <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
           <Icon size={15} />{t(`ptab.${k}`)}{k === "message" && mine.length > 0 && <span className="count">{mine.length}</span>}
@@ -79,14 +85,14 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
           <p className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)}</b> · {t(recReason)}</p>
           {driverChoice && choiceOpt && (
             <p className="driver-chose">
-              {t("plan.driverChose", { name, r: t(`pref.${driverChoice}`) })}
+              {driverChoice !== rec ? t("plan.notice", { name, r: t(`pref.${driverChoice}`), o: orderRef }) : t("plan.driverChose", { name, r: t(`pref.${driverChoice}`) })}
               {driverChoice !== rec && choiceMore && (choiceMore.m > 0 || choiceMore.c > 0) && <> ({t("plan.driverChoseMore", choiceMore)})</>}
             </p>
           )}
-          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : t("ask.save", { c: dCo2, f: dFuel, m: dMin })}</h3>}
-          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big />
+          {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : (dMin <= 0 && dFuel <= 0 && dCo2 <= 0 ? t("ask.less", { c: -dCo2, f: -dFuel, m: -dMin }) : t("ask.save", { c: dCo2, f: dFuel, m: dMin }))}</h3>}
+          <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big banner={<span className="tag">{t.d(trip.source)} → {t.d(trip.destination)} · {t("ofDelivered", { d: trip.parcels_delivered, n: trip.parcels_total })}</span>} />
           {pick && <p className="opt-note"><b>{t("opt.mark")}</b> {sameRoad && pick.pref !== base.pref ? t("opt.same") : pick.pref === base.pref ? t("opt.fastest") : t("opt.saves", { n: t(`pref.${pick.pref}`), c: dCo2, f: dFuel, m: dMin })}</p>}
-          {!data && <p className="empty">{t(routes ? "map.via.loading" : "map.unknown")}</p>}
+          {!data && <p className="empty">{t(routes || orderLoading ? "map.via.loading" : "map.unknown")}</p>}
           {pick && (<>
             <div className="metrics four">
               <div><small><Clock size={13} />{t("m.time")}</small><b>{t("min", { n: pick.min })}</b><span>{dMin ? t("plusMin", { n: dMin }) : t("tag.time")}</span></div>

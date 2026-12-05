@@ -125,8 +125,15 @@ function drive(road, truck, pref, region) {
 // The three options are genuinely different roads, best first: Optimised is the quickest road (on these roads also the
 // least fuel and CO₂), Balanced and Longest are the next real alternatives. With fewer than three different roads the
 // nearest one repeats, and the screen says so instead of pretending there are three.
+// Optimised is the road with the least time (as shown, at the area's speed); a tie goes to the least fuel, then CO₂.
+// Balanced and Longest are the next roads in that order. Every screen ranks roads with this one rule.
+export function rankRoads(roads, region) {
+  const key = (r) => { const d = drive(r, null, "fastest", region); return [Math.round(d.raw.min), d.raw.co2, d.raw.min]; };
+  return [...roads].sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
+}
+
 function buildOptions(roads, truck, region) {
-  const shown = roads.slice(0, 3);
+  const shown = rankRoads(roads, region).slice(0, 3);
   const pick = (i) => shown[Math.min(i, shown.length - 1)];
   return {
     fastest: drive(pick(0), truck, "fastest", region),
@@ -151,6 +158,11 @@ function orderRoads(order) {
     roads.push({ line: order.route_coordinates, km: order.route_distance_km, min: order.estimated_travel_time_minutes });
   }
   return roads.length ? distinct(roads) : null;
+}
+// The order's saved roads, ranked the same way as the planner and the driver screen (Optimised first).
+export function orderLines(order, region) {
+  const roads = orderRoads(order);
+  return roads ? rankRoads(roads, region).slice(0, 3).map((r) => r.line) : [];
 }
 const orderKey = (order) => (order ? `${order.order_id}|${order.route_coordinates?.length ?? 0}|${order.route_options?.length ?? 0}` : null);
 

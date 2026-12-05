@@ -5,6 +5,8 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useT } from "../i18n";
 import { chosenStops, routeArrows } from "../orderRoute";
+import { PREFS, orderLines } from "../hooks";
+import { regionOf } from "../data/places";
 import GoMap from "./GoMap";
 import wbDistricts from "../assets/wb-districts.json";
 
@@ -86,8 +88,6 @@ function MapClickPicker({ onSelectLocation }) {
 // Once an address is picked: just that pin, which another map click moves. With an `order`:
 // its road route from the mother hub to the customer. The map pans, pinch-zooms and scroll-zooms.
 // One route on the map: the recommended option until the driver picks one himself, then his pick.
-// The backend's saved alternatives carry FASTEST / BALANCED / SHORTEST labels; the shortest road is the green one.
-const OPTION_LABEL = { fastest: "FASTEST", balanced: "BALANCED", greenest: "SHORTEST" };
 
 export default function OrderMap({ suggestions = [], active = -1, onPick, onSelectLocation, picked, order, pref = null, locating = false, pinMode = false, wrapRef, hubs = [] }) {
   const t = useT();
@@ -95,11 +95,9 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
   const stops = useMemo(() => (order ? chosenStops(order) : []), [order]);
   const line = useMemo(() => {
     if (!order) return [];
-    const options = order.route_options ?? [];
-    if (pref && options.length) {
-      const hit = options.find((o) => o.recommendations?.includes(OPTION_LABEL[pref])) ?? options[0];
-      if (hit?.geometry?.length > 1) return hit.geometry;
-    }
+    // The same ranking as the planner: Optimised is the road with the least time, then Balanced, then Longest.
+    const lines = orderLines(order, regionOf({ destination: (order.customer_address ?? "").slice(0, 160) }));
+    if (lines.length) return lines[Math.min(Math.max(PREFS.indexOf(pref ?? "fastest"), 0), lines.length - 1)];
     return order.route_coordinates ?? [];
   }, [order, pref]);
   const showGoMap = order && line.length > 1;
