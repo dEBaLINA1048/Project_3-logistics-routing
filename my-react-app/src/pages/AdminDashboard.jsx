@@ -9,6 +9,7 @@ import { AddFleetForm, RemoveButton } from "../components/FleetForms";
 import TableTools from "../components/TableTools";
 import { Title, Stat, Status, Region } from "../components/ui";
 import { useRoutes } from "../hooks";
+import { withPlannedTrips } from "../orderRoute";
 import { removeDriver, removeTruck } from "../api";
 import { useT } from "../i18n";
 
@@ -22,17 +23,8 @@ const dash = <span className="dash">—</span>;
 // Every record shown here comes from the backend; ids on a trip may point at a driver or truck that isn't in the lists.
 export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadFleet = () => {}, trips: realTrips, summary, plans, driverChoices = {}, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }) {
   const t = useT();
-  // An order that is Assigned has no trip yet (the trip starts at In transit). Show it as a planned one-parcel trip
-  // so the driver's row and the planning panel (with the road map) work before the driver starts. Display only.
-  const trips = useMemo(() => [...realTrips, ...orders
-    .filter((o) => o.order_status === "ASSIGNED" && o.assigned_driver_id && !realTrips.some((x) => x.tracking_code === o.order_id))
-    .map((o) => ({
-      id: `TRP-${o.order_id.replace(/^ORD-/, "")}`, driver_id: o.assigned_driver_id, truck_id: o.assigned_truck_id,
-      source: o.mother_hub_name ?? "", destination: o.customer_address ?? "",
-      route_name: `${o.order_id}: ${[o.mother_hub_name, o.subhub_name, (o.customer_address ?? "").split(",")[0]].filter(Boolean).join(" → ")}`,
-      status: "planned", parcels_total: 1, parcels_delivered: 0, tracking_code: o.order_id, order: o,
-      estimated_travel_time_minutes: o.estimated_travel_time_minutes,
-    }))], [realTrips, orders]);
+  // An Assigned order is shown as a planned one-parcel trip so the driver's row and the planning panel work. Display only.
+  const trips = useMemo(() => withPlannedTrips(realTrips, orders), [realTrips, orders]);
   const [tab, setTab] = useState("overview");
   const [planFor, setPlanFor] = useState(() => (drivers.find((d) => tripFor(trips, d.id)) ?? drivers[0])?.id); // driver shown in the planning panel
   const panel = useRef(null);
