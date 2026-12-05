@@ -32,7 +32,7 @@ function MyOrders({ orders }) {
 }
 const ORDER_TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
 
-export default function DriverDashboard({ me, truck, trip, plan, choice, choosePlan, deliver, markOrderDelivered, orders = [] }) {
+export default function DriverDashboard({ me, truck, trip, plan, choice, choosePlan, deliver, markOrderDelivered, startOrder, orders = [] }) {
   const t = useT();
   const [checks, setChecks] = useState([]); // steps ticked for the parcel being handed over
   const [open, setOpen] = useState(true);
@@ -61,6 +61,10 @@ export default function DriverDashboard({ me, truck, trip, plan, choice, chooseP
     choosePlan(me.id, p).then(() => setPicking(""), () => setPicking(""));
   };
   const share = opts && n ? Math.max(0, (opts.fastest.co2 - opts[pref].co2) / n) : 0;
+  const start = () => {
+    setBusy(true); setFailed(false);
+    startOrder(trip.order.order_id).then(() => setBusy(false), () => { setBusy(false); setFailed(true); });
+  };
   const handOver = () => {
     setBusy(true); setFailed(false);
     (orderTrip ? markOrderDelivered(trip.order.order_id) : deliver(trip.id, pref, +share.toFixed(3))).then(() => { setChecks([]); setBusy(false); }, () => { setBusy(false); setFailed(true); });
@@ -112,6 +116,7 @@ export default function DriverDashboard({ me, truck, trip, plan, choice, chooseP
           <button key={p} type="button" className={effective === p ? "on" : ""} disabled={picking === p} onClick={() => pick(p)} title={p === rec ? t(recReasonKey(trip?.order?.priority)) : undefined}>{t(`pref.${p}`)}{p === rec && " ★"}</button>
         ))}</div>}>{t("pickRoute")}</Title><RouteMap trip={trip} truck={truck} pref={effective} progress={n ? done / n : 0} showAll big banner={banner} />
           <div className="conds">
+            {orderTrip && <button type="button" className="btn sm" disabled={busy} onClick={start}>{t("startTrip")}</button>}
             <span className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)} ★</b> · {t(recReasonKey(trip?.order?.priority))}</span>
             <span><MapPin size={15} />{t.d(trip.route_name)}</span>
             <Region v={regionOf(trip)} />
