@@ -111,7 +111,7 @@ export default function App() {
   } else if (driver) {
     // An off-duty driver has no truck of their own, so fall back to the one their last trip used.
     const trip = tripFor(withPlannedTrips(trips, orders), driver.id); // an Assigned order shows as a planned trip, with its 3 roads
-    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (trip?.truck_id ?? driver.truck_id))} trip={trip} plan={plans[driver.id]} choice={driverChoices[driver.id]} choosePlan={choosePlan} deliver={deliver} markOrderDelivered={(id) => setStatus(id, "DELIVERED")} orders={orders.filter((o) => o.assigned_driver_id === driver.id)} />;
+    page = <DriverDashboard me={driver} truck={fleet.trucks.find((x) => x.id === (trip?.truck_id ?? driver.truck_id))} trip={trip} plan={plans[driver.id]} choice={driverChoices[driver.id]} choosePlan={choosePlan} deliver={deliver} markOrderDelivered={(id) => setStatus(id, "DELIVERED")} startOrder={(id) => setStatus(id, "IN_TRANSIT")} orders={orders.filter((o) => o.assigned_driver_id === driver.id)} />;
   } else {
     page = <main className="wrap"><div className="card state"><h2>{t("load.noRecord")}</h2></div></main>;
   }
