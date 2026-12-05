@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { TRUCK_SVG, along, homeIcon, pin, sourceIcon, useTripProgress } from "../mapIcons";
 import { MapContainer, TileLayer, Polyline, Marker, Tooltip, GeoJSON, ZoomControl, useMap, useMapEvents } from "react-leaflet";
 import { LoaderCircle } from "lucide-react";
 import L from "leaflet";
@@ -17,7 +18,6 @@ const WB_BOUNDS = L.latLngBounds([[21.2, 85.2], [27.8, 90.2]]);
 const DISTRICT_ZOOM = 9;
 const WB_LABEL = [24.7, 87.9];
 
-const pin = (cls, html = "", size = 26) => L.divIcon({ className: "", html: `<div class="mk ${cls}">${html}</div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
 
 const arrowIcon = (deg) => L.divIcon({ className: "", html: `<div class="route-arrow" style="transform:rotate(${deg.toFixed(0)}deg)">▲</div>`, iconSize: [16, 16], iconAnchor: [8, 8] });
 
@@ -101,6 +101,7 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
     return order.route_coordinates ?? [];
   }, [order, pref]);
   const showGoMap = order && line.length > 1;
+  const driven = useTripProgress(order); // truck on the road once the order is In transit
   const pickedHasCoordinates = picked
     && Number.isFinite(picked.latitude)
     && Number.isFinite(picked.longitude);
@@ -138,13 +139,14 @@ export default function OrderMap({ suggestions = [], active = -1, onPick, onSele
           </>}
           {stops.map((s) => (
             <Marker key={s.stop_type} position={[s.latitude, s.longitude]}
-              icon={s.stop_type === "CUSTOMER" ? pin("mk-drop", "◆", 28) : pin(s.stop_type === "MOTHER_HUB" ? "mk-hub" : "mk-hub sub", s.stop_type === "MOTHER_HUB" ? "M" : "S", 28)}>
+              icon={s.stop_type === "CUSTOMER" ? homeIcon(28) : s.stop_type === "MOTHER_HUB" ? sourceIcon(28) : pin("mk-hub sub", "S", 28)}>
               <Tooltip>{t(`map.stop.${s.stop_type}`)} · {t.d(s.name)}</Tooltip>
             </Marker>
           ))}
-          {!stops.length && <Marker position={[order.customer_latitude, order.customer_longitude]} icon={pin("mk-drop", "◆", 28)} />}
+          {driven != null && line.length > 1 && <Marker position={along(line, driven)} zIndexOffset={1000} keyboard={false} icon={pin("mk-truck", TRUCK_SVG, 34)}><Tooltip>{t("map.truck")}</Tooltip></Marker>}
+          {!stops.length && <Marker position={[order.customer_latitude, order.customer_longitude]} icon={homeIcon(28)} />}
         </>) : pickedHasCoordinates ? (
-          <Marker position={[picked.latitude, picked.longitude]} icon={pin("mk-drop", "◆", 30)}>
+          <Marker position={[picked.latitude, picked.longitude]} icon={homeIcon(30)}>
             <Tooltip permanent direction="top" offset={[0, -14]}>{t.d(picked.name)}</Tooltip>
           </Marker>
         ) : mappedSuggestions.map((a, i) => (

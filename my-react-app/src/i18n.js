@@ -299,6 +299,7 @@ const STRINGS = {
   pickRoute: ["Pick your route", "अपना रूट चुनें", "আপনার রুট বেছে নিন"],
   why: ["Route options", "रूट विकल्प", "রুটের বিকল্প"],
   allDel: ["All deliveries", "सभी डिलीवरी", "সব ডেলিভারি"],
+  startTrip: ["Start trip", "यात्रा शुरू करें", "যাত্রা শুরু করুন"],
   markDelivered: ["Mark delivered", "डिलीवर हुआ चिह्नित करें", "ডেলিভার হয়েছে চিহ্নিত করুন"],
   "check.0": ["Scan package barcode", "पैकेज बारकोड स्कैन करें", "প্যাকেজের বারকোড স্ক্যান করুন"],
   "check.1": ["Verify recipient name / OTP", "प्राप्तकर्ता का नाम / OTP जाँचें", "প্রাপকের নাম / OTP যাচাই করুন"],

@@ -32,7 +32,7 @@ function MyOrders({ orders }) {
 }
 const ORDER_TONE = { ASSIGNED: "gold", IN_TRANSIT: "", DELIVERED: "green", CANCELLED: "red" };
 
-export default function DriverDashboard({ me, truck, trip, plan, choice, choosePlan, deliver, orders = [] }) {
+export default function DriverDashboard({ me, truck, trip, plan, choice, choosePlan, deliver, markOrderDelivered, startOrder, orders = [] }) {
   const t = useT();
   const [checks, setChecks] = useState([]); // steps ticked for the parcel being handed over
   const [open, setOpen] = useState(true);
@@ -48,7 +48,7 @@ export default function DriverDashboard({ me, truck, trip, plan, choice, chooseP
 
   if (!trip) return <main className="wrap driver"><div className="greet"><h1>{t("greet", { name: first })}</h1><p>{t("noTrip", { name })}</p></div><DeliveryView order={currentOrder(orders)} /><div className="cols"><MyOrders orders={orders} /></div></main>;
 
-  const n = trip.parcels_total, done = trip.parcels_delivered, live = trip.status === "in_progress";
+  const n = trip.parcels_total, done = trip.parcels_delivered, orderTrip = trip.status === "planned" && !!trip.order, live = trip.status === "in_progress" || orderTrip; // an Assigned order shows as a planned trip the driver can already hand over
   // Driving time still ahead: the assigned route's time (else the trip's estimate), scaled by the parcels left.
   const total = route?.min ?? trip.estimated_travel_time_minutes;
   const left = total != null && n ? Math.round(total * (1 - done / n)) : null;
@@ -61,9 +61,13 @@ export default function DriverDashboard({ me, truck, trip, plan, choice, chooseP
     choosePlan(me.id, p).then(() => setPicking(""), () => setPicking(""));
   };
   const share = opts && n ? Math.max(0, (opts.fastest.co2 - opts[pref].co2) / n) : 0;
+  const start = () => {
+    setBusy(true); setFailed(false);
+    startOrder(trip.order.order_id).then(() => setBusy(false), () => { setBusy(false); setFailed(true); });
+  };
   const handOver = () => {
     setBusy(true); setFailed(false);
-    deliver(trip.id, pref, +share.toFixed(3)).then(() => { setChecks([]); setBusy(false); }, () => { setBusy(false); setFailed(true); });
+    (orderTrip ? markOrderDelivered(trip.order.order_id) : deliver(trip.id, pref, +share.toFixed(3))).then(() => { setChecks([]); setBusy(false); }, () => { setBusy(false); setFailed(true); });
   };
 
   const banner = done < n ? (
@@ -112,6 +116,7 @@ export default function DriverDashboard({ me, truck, trip, plan, choice, chooseP
           <button key={p} type="button" className={effective === p ? "on" : ""} disabled={picking === p} onClick={() => pick(p)} title={p === rec ? t(recReasonKey(trip?.order?.priority)) : undefined}>{t(`pref.${p}`)}{p === rec && " ★"}</button>
         ))}</div>}>{t("pickRoute")}</Title><RouteMap trip={trip} truck={truck} pref={effective} progress={n ? done / n : 0} showAll big banner={banner} />
           <div className="conds">
+            {orderTrip && <button type="button" className="btn sm" disabled={busy} onClick={start}>{t("startTrip")}</button>}
             <span className="rec-note"><b>{t("rec.tag")}: {t(`pref.${rec}`)} ★</b> · {t(recReasonKey(trip?.order?.priority))}</span>
             <span><MapPin size={15} />{t.d(trip.route_name)}</span>
             <Region v={regionOf(trip)} />
