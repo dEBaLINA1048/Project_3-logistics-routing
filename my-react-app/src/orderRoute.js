@@ -56,3 +56,16 @@ export const googleMapsUrl = (o) => {
   return `https://www.google.com/maps/dir/?${params}`;
 };
 
+
+// An Assigned order has no trip yet (the trip starts at In transit). Show it as a planned one-parcel trip so the
+// driver's screen and the control room's planning panel both have a road map to work with. Display only.
+export const plannedTrip = (o) => ({
+  id: `TRP-${o.order_id.replace(/^ORD-/, "")}`, driver_id: o.assigned_driver_id, truck_id: o.assigned_truck_id,
+  source: o.mother_hub_name ?? "", destination: o.customer_address ?? "",
+  route_name: `${o.order_id}: ${[o.mother_hub_name, o.subhub_name, (o.customer_address ?? "").split(",")[0]].filter(Boolean).join(" → ")}`,
+  status: "planned", parcels_total: 1, parcels_delivered: 0, tracking_code: o.order_id, order: o,
+  estimated_travel_time_minutes: o.estimated_travel_time_minutes,
+});
+export const withPlannedTrips = (trips, orders) => [...trips, ...orders
+  .filter((o) => o.order_status === "ASSIGNED" && o.assigned_driver_id && !trips.some((x) => x.tracking_code === o.order_id))
+  .map(plannedTrip)];
