@@ -157,6 +157,25 @@ class DispatchStore:
                     record.pref, record.updated_at = pref, _now()
         return self.add_message(driver_id, pref=pref)
 
+    def clear_driver_choice(self, driver_id: str | None) -> None:
+        """Forget the route a driver picked for an order, so the next order starts on the recommended road.
+        A control-room plan the admin set on purpose is kept; only a plan copied from the driver's own pick goes."""
+        if not driver_id:
+            return
+        if self._sessions is None:
+            with self._lock:
+                choice = self._driver_choices.pop(driver_id, None)
+                if choice is not None and self._plans.get(driver_id) == choice:
+                    self._plans.pop(driver_id, None)
+            return
+        with self._sessions.begin() as session:
+            record = session.get(RoutePlanRecord, driver_id)
+            if record is not None and record.driver_pref:
+                if record.pref == record.driver_pref:
+                    session.delete(record)
+                else:
+                    record.driver_pref = None
+
     def set_driver_choice(self, driver_id: str, pref: str) -> dict[str, Any]:
         """Record the route option the driver picked himself; the control room sees it as a message."""
         if self._sessions is None:

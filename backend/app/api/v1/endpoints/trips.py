@@ -132,6 +132,8 @@ def post_delivery(trip_id: str, body: DeliveryCreate, request: Request) -> Trip:
             record = session.get(TripRecord, trip_id)
             if record is not None:
                 deliver_order_for_trip(session, record)
+    if trip["status"] == "completed" and str(trip.get("tracking_code") or "").startswith("ORD-"):
+        request.app.state.dispatch.clear_driver_choice(trip["driver_id"])  # customer order finished: pick belonged to it
     request.app.state.dispatch.add_delivery(
         trip_id, trip["driver_id"], trip["parcels_delivered"], body.pref, round(body.co2_saved_kg, 3)
     )
