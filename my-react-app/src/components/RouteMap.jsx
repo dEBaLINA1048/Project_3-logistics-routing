@@ -6,25 +6,10 @@ import "leaflet/dist/leaflet.css";
 import { PREF_COLOR, PREFS, useRoutes } from "../hooks";
 import { useT } from "../i18n";
 import GoMap from "./GoMap";
-import { TRUCK_SVG, homeIcon, pin, sourceIcon } from "../mapIcons";
+import { TRUCK_SVG, along, homeIcon, pin, sourceIcon, useTripProgress } from "../mapIcons";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-
-// Point a fraction `f` of the way along a polyline, measured by distance.
-const along = (pts, f) => {
-  const seg = pts.slice(1).map((p, i) => L.latLng(pts[i]).distanceTo(p));
-  let d = seg.reduce((a, b) => a + b, 0) * Math.min(Math.max(f, 0), 1);
-  for (let i = 0; i < seg.length; i++) {
-    if (d <= seg[i]) {
-      const k = seg[i] ? d / seg[i] : 0;
-      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k];
-    }
-    d -= seg[i];
-  }
-  return pts[pts.length - 1];
-};
-
 
 // Keep the visible routes framed, including after the container resizes (e.g. the layout collapsing to one column).
 function Frame({ lines }) {
@@ -62,6 +47,7 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
     return () => { document.body.style.overflow = ""; window.removeEventListener("keydown", onKey); };
   }, [full]);
   const k = big ? 1.3 : 1; // pin scale
+  const driven = useTripProgress(trip?.order); // a customer order on the road: the truck drives the road
   const road = useRoutes(trip, truck);
   const roads = road?.roads;
   const lines = useMemo(() => (roads ? roads.map((r) => r.line) : []), [roads]);
@@ -94,7 +80,7 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
 
         <Marker position={road.from} icon={sourceIcon(28)}><Tooltip>{t("map.hub")} · {t.d(trip.source)}</Tooltip></Marker>
         <Marker position={road.to} icon={homeIcon(28)}><Tooltip>{t("map.last")} · {t.d(trip.destination)}</Tooltip></Marker>
-        <Marker position={along(line, progress)} zIndexOffset={1000} icon={pin("mk-truck", TRUCK_SVG, 34 * k)} keyboard={false}>
+        <Marker position={along(line, driven ?? progress)} zIndexOffset={1000} icon={pin("mk-truck", TRUCK_SVG, 34 * k)} keyboard={false}>
           <Tooltip>{t("map.truck")}</Tooltip>
         </Marker>
       </MapContainer>
