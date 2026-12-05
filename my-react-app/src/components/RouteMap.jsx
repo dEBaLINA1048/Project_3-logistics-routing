@@ -6,10 +6,10 @@ import "leaflet/dist/leaflet.css";
 import { PREF_COLOR, PREFS, useRoutes } from "../hooks";
 import { useT } from "../i18n";
 import GoMap from "./GoMap";
+import { TRUCK_SVG, homeIcon, pin, sourceIcon } from "../mapIcons";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-const TRUCK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>';
 
 // Point a fraction `f` of the way along a polyline, measured by distance.
 const along = (pts, f) => {
@@ -25,7 +25,6 @@ const along = (pts, f) => {
   return pts[pts.length - 1];
 };
 
-const pin = (cls, html = "", size = 26) => L.divIcon({ className: "", html: `<div class="mk ${cls}">${html}</div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
 
 // Keep the visible routes framed, including after the container resizes (e.g. the layout collapsing to one column).
 function Frame({ lines }) {
@@ -93,8 +92,8 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
           <Tooltip sticky>{t.d(trip.route_name)}{shown ? ` · ${t(`pref.${shown.pref}`)} · ${t("km", { n: shown.km })} · ${t("min", { n: shown.min })}` : ""}</Tooltip>
         </Polyline>
 
-        <Marker position={road.from} icon={pin("mk-hub", "H", 28)}><Tooltip>{t("map.hub")} · {t.d(trip.source)}</Tooltip></Marker>
-        <Marker position={road.to} icon={pin("mk-drop", "◆", 28)}><Tooltip>{t("map.last")} · {t.d(trip.destination)}</Tooltip></Marker>
+        <Marker position={road.from} icon={sourceIcon(28)}><Tooltip>{t("map.hub")} · {t.d(trip.source)}</Tooltip></Marker>
+        <Marker position={road.to} icon={homeIcon(28)}><Tooltip>{t("map.last")} · {t.d(trip.destination)}</Tooltip></Marker>
         <Marker position={along(line, progress)} zIndexOffset={1000} icon={pin("mk-truck", TRUCK_SVG, 34 * k)} keyboard={false}>
           <Tooltip>{t("map.truck")}</Tooltip>
         </Marker>
