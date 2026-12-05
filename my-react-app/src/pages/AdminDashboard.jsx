@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ClipboardList, Info, Navigation, PackageCheck, Route, Star, Truck, Users, Warehouse } from "lucide-react";
 import { regionOf, tripFor } from "../data/places";
 import CarbonToasts from "../components/CarbonToasts";
@@ -20,8 +20,19 @@ const pct = (x) => (x.parcels_total ? (x.parcels_delivered / x.parcels_total) * 
 const dash = <span className="dash">—</span>;
 
 // Every record shown here comes from the backend; ids on a trip may point at a driver or truck that isn't in the lists.
-export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadFleet = () => {}, trips, summary, plans, driverChoices = {}, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }) {
+export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadFleet = () => {}, trips: realTrips, summary, plans, driverChoices = {}, assignPlan, notes, sendNote, deliveries, orders, place, setStatus }) {
   const t = useT();
+  // An order that is Assigned has no trip yet (the trip starts at In transit). Show it as a planned one-parcel trip
+  // so the driver's row and the planning panel (with the road map) work before the driver starts. Display only.
+  const trips = useMemo(() => [...realTrips, ...orders
+    .filter((o) => o.order_status === "ASSIGNED" && o.assigned_driver_id && !realTrips.some((x) => x.tracking_code === o.order_id))
+    .map((o) => ({
+      id: `TRP-${o.order_id.replace(/^ORD-/, "")}`, driver_id: o.assigned_driver_id, truck_id: o.assigned_truck_id,
+      source: o.mother_hub_name ?? "", destination: o.customer_address ?? "",
+      route_name: `${o.order_id}: ${[o.mother_hub_name, o.subhub_name, (o.customer_address ?? "").split(",")[0]].filter(Boolean).join(" → ")}`,
+      status: "planned", parcels_total: 1, parcels_delivered: 0, tracking_code: o.order_id, order: o,
+      estimated_travel_time_minutes: o.estimated_travel_time_minutes,
+    }))], [realTrips, orders]);
   const [tab, setTab] = useState("overview");
   const [planFor, setPlanFor] = useState(() => (drivers.find((d) => tripFor(trips, d.id)) ?? drivers[0])?.id); // driver shown in the planning panel
   const panel = useRef(null);
@@ -30,9 +41,9 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
   const [only, setOnly] = useState("all");
   const openTab = (k) => { setTab(k); setQuery(""); setOnly("all"); };
 
-  const running = trips.filter((x) => x.status === "in_progress");
+  const running = realTrips.filter((x) => x.status === "in_progress");
   const onboard = running.reduce((s, x) => s + x.parcels_total - x.parcels_delivered, 0);
-  const delivered = trips.reduce((s, x) => s + x.parcels_delivered, 0);
+  const delivered = realTrips.reduce((s, x) => s + x.parcels_delivered, 0);
   // The customer order a driver or truck is currently carrying (assigned or in transit), newest first.
   const liveOrder = (match) => orders.find((o) => ["ASSIGNED", "IN_TRANSIT"].includes(o.order_status) && match(o));
   const orderCell = (o) => {
@@ -78,7 +89,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
   const noRows = (cols) => <tr><td colSpan={cols} className="empty-row">{t("noMatch")}</td></tr>;
   const driverRows = shown(drivers, (d) => [d.id, d.name, d.phone, d.licence_number, d.truck_id, d.route_name, hubNames[d.home_hub_id]]);
   const truckRows = shown(trucks, (x) => [x.id, x.registration_number, x.vehicle_type, x.route_name, driverOf(x.driver_id)?.name, hubNames[x.home_hub_id]]);
-  const tripRows = shown(trips, (x) => [x.id, x.driver_id, x.truck_id, x.route_name, x.source, x.destination, driverOf(x.driver_id)?.name]);
+  const tripRows = shown(realTrips, (x) => [x.id, x.driver_id, x.truck_id, x.route_name, x.source, x.destination, driverOf(x.driver_id)?.name]);
   // Planning lives beside the fleet table, so "Plan" from any tab jumps to the overview and brings the panel into view.
   const plan = (id) => {
     setPlanFor(id);
@@ -93,7 +104,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
 
   return (
     <main className="wrap">
-      <CarbonToasts {...{ drivers, trips, trucks, plans, deliveries }} />
+      <CarbonToasts {...{ drivers, trips: realTrips, trucks, plans, deliveries }} />
       <nav className="tabs">{TABS.map((k) => <button key={k} className={tab === k ? "on" : ""} onClick={() => openTab(k)}>{t(`tab.${k}`)}</button>)}</nav>
 
       {cardFor && <DriverCard driverId={cardFor} hubNames={hubNames} truck={truckOf(driverOf(cardFor)?.truck_id)} onClose={() => setCardFor(null)} />}
@@ -105,7 +116,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
           <Stat icon={Warehouse} accent="var(--mute)" label={t("stat.garage")} value={summary.trucks_in_garage} sub={t("stat.idle", { n: summary.trucks_total - summary.trucks_in_garage - summary.trucks_on_road })} />
           <Stat icon={Navigation} accent="var(--peacock)" label={t("stat.road")} value={summary.trucks_on_road} sub={t("stat.live")} />
           <Stat icon={PackageCheck} accent="var(--green)" label={t("stat.delivered")} value={delivered} sub={t("stat.onboard", { n: onboard })} />
-          <Stat icon={ClipboardList} accent="var(--gold)" label={t("stat.trips")} value={running.length} sub={t("stat.tripsDone", { n: trips.filter((x) => x.status === "completed").length })} />
+          <Stat icon={ClipboardList} accent="var(--gold)" label={t("stat.trips")} value={running.length} sub={t("stat.tripsDone", { n: realTrips.filter((x) => x.status === "completed").length })} />
         </section>
 
         <div className="ov">
@@ -116,7 +127,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
               <tbody>
                 {trucks.map((x) => {
                   // A truck out on a customer order has no permanent driver; show whoever is driving its trip.
-                  const trip = running.find((y) => y.truck_id === x.id), d = driverOf(x.driver_id) ?? driverOf(trip?.driver_id);
+                  const trip = running.find((y) => y.truck_id === x.id) ?? trips.find((y) => y.status === "planned" && y.truck_id === x.id && y.tracking_code), d = driverOf(x.driver_id) ?? driverOf(trip?.driver_id);
                   return (
                     <tr key={x.id} className={d && d.id === planFor ? "sel" : ""} onClick={() => d && plan(d.id)} style={{ cursor: d ? "pointer" : undefined }}>
                       <td><b>{x.id}</b><small>{x.registration_number}</small></td>
@@ -182,7 +193,7 @@ export default function AdminDashboard({ drivers, trucks, hubNames = {}, reloadF
 
       {tab === "trips" && (
         <div className="card scroll trips"><Title>{t("trips.title")}</Title>
-          {tools(trips, t("search.trips"))}
+          {tools(realTrips, t("search.trips"))}
           <table>
             <thead><tr><th>{t("th.trip")}</th><th>{t("th.driver")}</th><th>{t("th.truck")}</th><th>{t("th.fromTo")}</th><th>{t("th.route")}</th><th>{t("th.status")}</th><th>{t("th.parcels")}</th><th>{t("th.estTime")}</th><th>{t("th.estFuel")}</th><th>{t("th.estCo2")}</th></tr></thead>
             <tbody>{tripRows.length ? tripRows.map((x) => (
