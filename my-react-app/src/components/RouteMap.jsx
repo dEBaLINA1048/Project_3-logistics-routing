@@ -67,7 +67,7 @@ export default function RouteMap({ trip, truck, pref, progress = 0, big = false,
   const roads = road?.roads;
   const lines = useMemo(() => (roads ? roads.map((r) => r.line) : []), [roads]);
 
-  if (!road) return <p className="empty">{t("map.unknown")}</p>;
+  if (!road) return <p className="empty">{t(trip?.tracking_code?.startsWith("ORD-") && !trip.order ? "map.via.loading" : "map.unknown")}</p>;
   const loose = road.via === "straight" || road.via === "loading"; // not following roads
   const shown = road.options?.[pref ?? "fastest"];
   const line = shown?.line ?? lines[0];

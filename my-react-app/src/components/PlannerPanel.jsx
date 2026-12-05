@@ -26,6 +26,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
     if (driverChoice) setBal(STOPS[Math.max(PREFS.indexOf(driverChoice), 0)]);
   }
   const routes = useRoutes(trip, wt), data = routes?.options ? routes : null;
+  const orderLoading = !!trip?.tracking_code?.startsWith("ORD-") && !trip.order; // the order list is still being fetched
   const orderRef = trip?.order?.order_id ?? (trip ? t.d(trip.route_name).split(":")[0] : "");
   const rec = recommendedPref(), recReason = recReasonKey(trip?.order?.priority);
 
@@ -91,7 +92,7 @@ export default function PlannerPanel({ driver: wd, truck: wt, trip, plan, driver
           {pick && <h3 className="ask">{pick.pref === base.pref ? t("ask.base") : sameRoad ? t("opt.same") : t("ask.save", { c: dCo2, f: dFuel, m: dMin })}</h3>}
           <RouteMap trip={trip} truck={wt} pref={pref} progress={progress} showAll big banner={<span className="tag">{t.d(trip.source)} → {t.d(trip.destination)} · {t("ofDelivered", { d: trip.parcels_delivered, n: trip.parcels_total })}</span>} />
           {pick && <p className="opt-note"><b>{t("opt.mark")}</b> {sameRoad && pick.pref !== base.pref ? t("opt.same") : pick.pref === base.pref ? t("opt.fastest") : t("opt.saves", { n: t(`pref.${pick.pref}`), c: dCo2, f: dFuel, m: dMin })}</p>}
-          {!data && <p className="empty">{t(routes ? "map.via.loading" : "map.unknown")}</p>}
+          {!data && <p className="empty">{t(routes || orderLoading ? "map.via.loading" : "map.unknown")}</p>}
           {pick && (<>
             <div className="metrics four">
               <div><small><Clock size={13} />{t("m.time")}</small><b>{t("min", { n: pick.min })}</b><span>{dMin ? t("plusMin", { n: dMin }) : t("tag.time")}</span></div>
